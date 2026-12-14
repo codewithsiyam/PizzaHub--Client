@@ -63,6 +63,9 @@ export interface Order {
   itemId: string;
   vendorId: string;
   customerId: string;
+  quantity?: number;
+  unitPrice?: number;
+  subtotal?: number;
   deliveryDate: string;
   deliveryAddress: string;
   message: string;

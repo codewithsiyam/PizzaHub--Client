@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, MapPin, Award } from "lucide-react";
+import { ArrowLeft, MapPin, Award, Minus, Plus } from "lucide-react";
 import { useSession } from "@/lib/auth/auth-client";
 import { apiFetch, ApiError } from "@/lib/api/client";
 import { formatCurrency } from "@/lib/format";
@@ -24,6 +24,7 @@ export default function ItemDetailsPage() {
   const [error, setError] = useState<string | null>(null);
 
   const [showOrder, setShowOrder] = useState(false);
+  const [quantity, setQuantity] = useState(1);
   const [deliveryDate, setDeliveryDate] = useState(() => new Date(Date.now() + 86400000).toISOString().slice(0, 10));
   const [deliveryAddress, setDeliveryAddress] = useState("");
   const [message, setMessage] = useState("");
@@ -63,7 +64,13 @@ export default function ItemDetailsPage() {
       await apiFetch("/api/orders", {
         method: "POST",
         requireAuth: true,
-        body: JSON.stringify({ itemId: item.id, deliveryDate, deliveryAddress: deliveryAddress.trim(), message: message.trim() }),
+        body: JSON.stringify({
+          itemId: item.id,
+          quantity,
+          deliveryDate,
+          deliveryAddress: deliveryAddress.trim(),
+          message: message.trim(),
+        }),
       });
       showToast("Order submitted! Track status in My Orders.", "success");
       router.push("/dashboard/customer");
@@ -124,6 +131,41 @@ export default function ItemDetailsPage() {
             <Button size="lg" className="w-full" onClick={() => setShowOrder(true)}>Order This Dish</Button>
           ) : (
             <form onSubmit={handleOrder} className="space-y-4">
+              <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-4 flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-wider text-[var(--color-ink-muted)]">Quantity</p>
+                  <p className="text-xs text-[var(--color-ink-muted)] mt-0.5">{formatCurrency(item.price)} each (max 20)</p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    aria-label="Decrease quantity"
+                    disabled={quantity <= 1}
+                    onClick={() => setQuantity((q) => Math.max(1, q - 1))}
+                    className="w-9 h-9 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] flex items-center justify-center disabled:opacity-40 cursor-pointer"
+                  >
+                    <Minus className="w-4 h-4" />
+                  </button>
+                  <span className="w-8 text-center font-mono-tabular font-bold text-base" aria-live="polite">
+                    {quantity}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="Increase quantity"
+                    disabled={quantity >= 20}
+                    onClick={() => setQuantity((q) => Math.min(20, q + 1))}
+                    className="w-9 h-9 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] flex items-center justify-center disabled:opacity-40 cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                  </button>
+                </div>
+                <div className="text-right ml-auto">
+                  <p className="text-xs text-[var(--color-ink-muted)]">Subtotal</p>
+                  <p className="font-mono-tabular text-lg font-bold text-[var(--color-primary)]">
+                    {formatCurrency(item.price * quantity)}
+                  </p>
+                </div>
+              </div>
               <FormField id="ord-date" label="Delivery Date" required>
                 <Input id="ord-date" type="date" required min={new Date().toISOString().slice(0, 10)} value={deliveryDate} onChange={(e) => setDeliveryDate(e.target.value)} />
               </FormField>

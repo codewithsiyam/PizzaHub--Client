@@ -279,7 +279,13 @@ export default function VendorDashboardPage() {
               {ordersData.orders.map((order) => (
                 <Card key={order.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div className="space-y-1">
-                    <p className="font-semibold">{order.item?.itemName} · {order.customer?.name}</p>
+                    <p className="font-semibold">
+                      {order.item?.itemName} × {order.quantity ?? 1} ·{" "}
+                      <span className="font-mono-tabular">
+                        {formatCurrency(order.subtotal ?? (order.unitPrice ?? order.item?.price ?? 0) * (order.quantity ?? 1))}
+                      </span>{" "}
+                      · {order.customer?.name}
+                    </p>
                     <p className="text-xs text-[var(--color-ink-muted)]">{order.deliveryDate} · {order.deliveryAddress}</p>
                     <StatusBadge status={order.status} />
                   </div>
