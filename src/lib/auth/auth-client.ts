@@ -7,6 +7,9 @@ const apiBase = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000").rep
 
 export const authClient = createAuthClient({
   baseURL: apiBase,
+  fetchOptions: {
+    credentials: "include",
+  },
   plugins: [jwtClient()],
 });
 
