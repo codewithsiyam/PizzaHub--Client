@@ -7,6 +7,7 @@ import { ArrowRight, ShieldCheck, Clock, Award, Pizza, Leaf, Flame, Sparkles, Ut
 import { apiFetch } from "@/lib/api/client";
 import { PIZZA_CATEGORIES, type MenuItem } from "@/types";
 import { MenuItemCard } from "@/components/menu/MenuItemCard";
+import { PizzaShowcaseSection } from "@/components/three/PizzaShowcaseSection";
 import { Button, EmptyState, ErrorState, Skeleton } from "@/components/ui/primitives";
 
 const CATEGORY_ICONS = {
@@ -196,6 +197,9 @@ export default function HomePage() {
           ))}
         </div>
       </section>
+
+      {/* 6. Interactive 3D Pizza Showcase */}
+      <PizzaShowcaseSection />
     </div>
   );
 }
