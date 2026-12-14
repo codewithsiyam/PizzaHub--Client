@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { LayoutDashboard, Pizza, PlusCircle, ClipboardList, Crown, Settings, Upload, Trash2, Check, X } from "lucide-react";
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip } from "recharts";
 import { apiFetch, ApiError } from "@/lib/api/client";
-import { formatCurrency } from "@/lib/format";
+import { formatCurrency, formatDate } from "@/lib/format";
 import { PIZZA_CATEGORIES, type MenuItem, type Order, type PizzaCategory, type Transaction } from "@/types";
 import { useToast } from "@/providers/AppProviders";
 import { DashboardShell } from "@/components/dashboard/DashboardShell";
@@ -22,6 +22,8 @@ interface VendorOrdersRes {
 }
 interface SubRes {
   subscriptionPlan: "free" | "premium";
+  subscriptionExpiresAt: string | null;
+  cancelAtPeriodEnd: boolean;
   transactions: Transaction[];
 }
 
@@ -308,11 +310,38 @@ export default function VendorDashboardPage() {
             <Card className="p-6 space-y-4 border-2 border-[var(--color-primary)]">
               <div className="flex justify-between"><h2 className="font-display text-xl font-bold">Premium Plan</h2>{subData?.subscriptionPlan === "premium" && <StatusBadge status="premium" />}</div>
               <p className="text-sm text-[var(--color-ink-muted)]">Unlimited active items, Premium badge, and featured placement. Verified via Stripe webhook.</p>
-              {subData?.subscriptionPlan !== "premium" && (
+              {subData?.subscriptionPlan !== "premium" ? (
                 <Button loading={checkoutBusy} onClick={handleUpgrade} className="w-full">Upgrade to Premium</Button>
+              ) : (
+                <p className="text-xs font-mono-tabular text-[var(--color-ink-muted)]">
+                  {subData.subscriptionExpiresAt
+                    ? `${subData.cancelAtPeriodEnd ? "Cancels on" : "Renews on"} ${formatDate(subData.subscriptionExpiresAt)}`
+                    : "Active Premium subscription"}
+                </p>
               )}
             </Card>
           </div>
+
+          {subData && subData.transactions.length > 0 && (
+            <Card className="p-5 space-y-3">
+              <h3 className="font-display text-lg font-semibold">Billing History</h3>
+              <div className="divide-y divide-[var(--color-border)] text-sm">
+                {subData.transactions.map((tx) => (
+                  <div key={tx.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-mono-tabular text-xs text-[var(--color-ink-muted)]">
+                      {formatDate(tx.createdAt)} · <span className="capitalize">{tx.plan}</span>
+                    </span>
+                    <div className="flex items-center gap-3">
+                      <span className="font-mono-tabular font-semibold">
+                        {formatCurrency(tx.amount, tx.currency)}
+                      </span>
+                      <StatusBadge status={tx.status} />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </Card>
+          )}
         </div>
       )}
 
