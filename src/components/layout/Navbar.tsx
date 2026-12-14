@@ -112,9 +112,17 @@ export function Navbar() {
                 onClick={() => setDropdownOpen((o) => !o)}
                 className="h-10 flex items-center gap-2 pl-2 pr-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] cursor-pointer"
               >
-                <span className="w-7 h-7 rounded-full bg-[var(--color-primary)] text-white text-xs font-semibold flex items-center justify-center">
-                  {(user.name || "U").slice(0, 2).toUpperCase()}
-                </span>
+                {user.image ? (
+                  <img
+                    src={user.image}
+                    alt={user.name || "User"}
+                    className="w-7 h-7 rounded-full object-cover border border-[var(--color-border)]"
+                  />
+                ) : (
+                  <span className="w-7 h-7 rounded-full bg-[var(--color-primary)] text-white text-xs font-semibold flex items-center justify-center">
+                    {(user.name || "U").slice(0, 2).toUpperCase()}
+                  </span>
+                )}
                 <span className="text-sm font-medium max-w-[130px] truncate">{user.name}</span>
                 <ChevronDown className="w-4 h-4 text-[var(--color-ink-muted)]" />
               </button>
