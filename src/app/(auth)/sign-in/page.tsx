@@ -44,7 +44,11 @@ function SignInForm() {
   };
 
   const handleGoogle = async () => {
-    await signIn.social({ provider: "google", callbackURL: redirect });
+    const safePath = redirect.startsWith("/") ? redirect : "/dashboard";
+    await signIn.social({
+      provider: "google",
+      callbackURL: `${window.location.origin}${safePath}`,
+    });
   };
 
   return (

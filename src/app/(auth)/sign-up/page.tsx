@@ -134,7 +134,17 @@ export default function SignUpPage() {
             <Button type="submit" loading={loading} size="lg" className="w-full">Create Account</Button>
           </form>
 
-          <Button variant="outline" size="lg" className="w-full" onClick={() => signIn.social({ provider: "google", callbackURL: "/dashboard" })}>
+          <Button
+            variant="outline"
+            size="lg"
+            className="w-full"
+            onClick={() =>
+              signIn.social({
+                provider: "google",
+                callbackURL: `${window.location.origin}/dashboard`,
+              })
+            }
+          >
             Sign Up with Google
           </Button>
 
