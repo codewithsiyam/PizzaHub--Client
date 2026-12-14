@@ -48,6 +48,7 @@ function SignInForm() {
     await signIn.social({
       provider: "google",
       callbackURL: `${window.location.origin}${safePath}`,
+      errorCallbackURL: `${window.location.origin}/sign-in`,
     });
   };
 
