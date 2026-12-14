@@ -2,6 +2,7 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { CheckCircle2, AlertCircle, Info, X } from "lucide-react";
+import { consumePendingOtt, hasPendingOtt } from "@/lib/auth/auth-client";
 
 type Theme = "light" | "dark";
 const ThemeContext = createContext<{ theme: Theme; toggleTheme: () => void } | null>(null);
@@ -37,6 +38,9 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
     if (saved === "dark") {
       setTheme("dark");
       document.documentElement.classList.add("dark");
+    }
+    if (hasPendingOtt()) {
+      void consumePendingOtt();
     }
   }, []);
 

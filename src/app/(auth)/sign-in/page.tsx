@@ -13,12 +13,15 @@ function SignInForm() {
   const router = useRouter();
   const sp = useSearchParams();
   const redirect = sp.get("redirect") || "/dashboard";
+  const oauthError = sp.get("error");
   const { showToast } = useToast();
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPw, setShowPw] = useState(false);
-  const [errMsg, setErrMsg] = useState<string | null>(null);
+  const [errMsg, setErrMsg] = useState<string | null>(
+    oauthError ? `Google sign-in could not complete (${oauthError.replace(/_/g, " ")}). Please try again.` : null
+  );
   const [loading, setLoading] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -48,6 +51,7 @@ function SignInForm() {
     await signIn.social({
       provider: "google",
       callbackURL: `${window.location.origin}${safePath}`,
+      newUserCallbackURL: `${window.location.origin}/dashboard`,
       errorCallbackURL: `${window.location.origin}/sign-in`,
     });
   };

@@ -142,10 +142,16 @@ export default function SignUpPage() {
               signIn.social({
                 provider: "google",
                 callbackURL: `${window.location.origin}/dashboard`,
+                newUserCallbackURL: `${window.location.origin}/dashboard`,
+                errorCallbackURL: `${window.location.origin}/sign-in`,
+                additionalData: {
+                  role,
+                  businessName: role === "vendor" ? businessName.trim() || undefined : undefined,
+                },
               })
             }
           >
-            Sign Up with Google
+            Sign Up with Google ({role === "vendor" ? "Vendor" : "Customer"})
           </Button>
 
           <p className="text-center text-sm text-[var(--color-ink-muted)]">
