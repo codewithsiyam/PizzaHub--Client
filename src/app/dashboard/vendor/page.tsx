@@ -287,6 +287,7 @@ export default function VendorDashboardPage() {
                       · {order.customer?.name}
                     </p>
                     <p className="text-xs text-[var(--color-ink-muted)]">{order.deliveryDate} · {order.deliveryAddress}</p>
+                    <p className="text-xs text-[var(--color-ink-muted)]">Payment: Cash on Delivery (COD) · {order.paymentStatus === "collected" ? "Collected" : "Pending Collection"}</p>
                     <StatusBadge status={order.status} />
                   </div>
                   <div className="flex gap-2">

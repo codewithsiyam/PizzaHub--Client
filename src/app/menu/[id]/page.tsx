@@ -2,11 +2,12 @@
 
 import React, { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, MapPin, Award, Minus, Plus } from "lucide-react";
+import { ArrowLeft, MapPin, Award, Minus, Plus, ShoppingBag } from "lucide-react";
 import { useSession } from "@/lib/auth/auth-client";
 import { apiFetch, ApiError } from "@/lib/api/client";
 import { formatCurrency } from "@/lib/format";
 import { useToast } from "@/providers/AppProviders";
+import { useCart } from "@/providers/CartProvider";
 import type { AppUser, MenuItem } from "@/types";
 import { Button, Card, ErrorState, FormField, Input, Skeleton, Textarea } from "@/components/ui/primitives";
 
@@ -17,6 +18,7 @@ export default function ItemDetailsPage() {
   const user = session?.user as unknown as AppUser | undefined;
   const router = useRouter();
   const { showToast } = useToast();
+  const { addItem } = useCart();
 
   const [item, setItem] = useState<MenuItem | null>(null);
   const [selectedIdx, setSelectedIdx] = useState(0);
@@ -128,7 +130,22 @@ export default function ItemDetailsPage() {
               {user?.role !== "customer" ? "Only Customer accounts may submit pizza orders." : "This item is not currently orderable."}
             </p>
           ) : !showOrder ? (
-            <Button size="lg" className="w-full" onClick={() => setShowOrder(true)}>Order This Dish</Button>
+            <div className="flex flex-col sm:flex-row gap-3">
+              <Button
+                variant="outline"
+                size="lg"
+                className="flex-1"
+                onClick={() => {
+                  addItem(item, 1);
+                  showToast(`${item.itemName} added to your Cash on Delivery cart.`, "success");
+                }}
+              >
+                <ShoppingBag className="w-4 h-4" /> Add to Cart
+              </Button>
+              <Button size="lg" className="flex-1" onClick={() => setShowOrder(true)}>
+                Order This Dish
+              </Button>
+            </div>
           ) : (
             <form onSubmit={handleOrder} className="space-y-4">
               <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-4 flex flex-wrap items-center justify-between gap-4">

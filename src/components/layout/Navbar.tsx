@@ -3,9 +3,10 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Sun, Moon, ChevronDown, LayoutDashboard, Settings, LogOut, Menu, X } from "lucide-react";
+import { Sun, Moon, ChevronDown, LayoutDashboard, Settings, LogOut, Menu, X, ShoppingBag } from "lucide-react";
 import { useSession, signOut } from "@/lib/auth/auth-client";
 import { useTheme, useToast } from "@/providers/AppProviders";
+import { useCart } from "@/providers/CartProvider";
 import { Button } from "@/components/ui/primitives";
 import type { AppUser } from "@/types";
 import { cn } from "@/lib/cn";
@@ -34,6 +35,7 @@ export function Navbar() {
   const router = useRouter();
   const { theme, toggleTheme } = useTheme();
   const { showToast } = useToast();
+  const { totalQuantity } = useCart();
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
 
@@ -88,6 +90,18 @@ export function Navbar() {
         </nav>
 
         <div className="hidden md:flex items-center gap-2.5">
+          <Link
+            href="/cart"
+            aria-label="Order cart"
+            className="relative h-10 w-10 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] flex items-center justify-center hover:border-[var(--color-primary)] transition-colors"
+          >
+            <ShoppingBag className="w-4 h-4" />
+            {totalQuantity > 0 && (
+              <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[var(--color-primary)] text-white text-[10px] font-bold flex items-center justify-center">
+                {totalQuantity}
+              </span>
+            )}
+          </Link>
           <Button variant="ghost" size="icon" onClick={toggleTheme} aria-label="Toggle theme">
             {theme === "dark" ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
           </Button>

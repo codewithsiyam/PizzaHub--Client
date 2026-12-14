@@ -58,14 +58,26 @@ export interface OrderStatusHistoryEntry {
   note?: string;
 }
 
+export interface OrderItemSnapshot {
+  itemId: string;
+  itemName: string;
+  image?: string;
+  quantity: number;
+  unitPrice: number;
+  lineSubtotal: number;
+}
+
 export interface Order {
   id: string;
   itemId: string;
   vendorId: string;
   customerId: string;
+  items?: OrderItemSnapshot[];
   quantity?: number;
   unitPrice?: number;
   subtotal?: number;
+  paymentMethod?: "cod";
+  paymentStatus?: "unpaid" | "collected";
   deliveryDate: string;
   deliveryAddress: string;
   message: string;
