@@ -19,10 +19,14 @@ function SignInForm() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPw, setShowPw] = useState(false);
-  const [errMsg, setErrMsg] = useState<string | null>(
-    oauthError ? `Google sign-in could not complete (${oauthError.replace(/_/g, " ")}). Please try again.` : null
-  );
+  const [errMsg, setErrMsg] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  const displayError =
+    errMsg ||
+    (oauthError
+      ? `Google sign-in could not complete (${oauthError.replace(/_/g, " ")}). Please try again.`
+      : null);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -79,9 +83,9 @@ function SignInForm() {
             <p className="text-sm text-[var(--color-ink-muted)] mt-1">Enter your credentials to continue.</p>
           </div>
 
-          {errMsg && (
+          {displayError && (
             <div role="alert" className="rounded-xl border border-[var(--color-danger-border)] bg-[var(--color-danger-bg)] p-3.5 flex items-center gap-2 text-sm text-[var(--color-danger)]">
-              <AlertCircle className="w-4 h-4 shrink-0" /> {errMsg}
+              <AlertCircle className="w-4 h-4 shrink-0" /> {displayError}
             </div>
           )}
 
