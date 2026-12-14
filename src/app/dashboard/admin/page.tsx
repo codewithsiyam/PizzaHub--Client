@@ -180,8 +180,10 @@ export default function AdminDashboardPage() {
             txs.map((tx) => (
               <Card key={tx.id} className="p-4 flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <p className="font-semibold">{tx.vendor?.businessName || tx.vendorId} · {tx.plan}</p>
-                  <p className="font-mono-tabular text-xs text-[var(--color-ink-muted)]">{formatDateTime(tx.createdAt)}</p>
+                  <p className="font-semibold">{tx.vendor?.businessName || tx.vendor?.name || tx.vendorId} · {tx.plan}</p>
+                  <p className="font-mono-tabular text-xs text-[var(--color-ink-muted)]">
+                    {tx.id} · {formatDateTime(tx.createdAt)}
+                  </p>
                 </div>
                 <div className="flex items-center gap-3">
                   <span className="font-mono-tabular font-bold">{formatCurrency(tx.amount, tx.currency)}</span>
