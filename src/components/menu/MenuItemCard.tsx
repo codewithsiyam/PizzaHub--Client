@@ -23,7 +23,7 @@ export function MenuItemCard({ item }: { item: MenuItem }) {
   };
 
   return (
-    <article className="h-full flex flex-col rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] overflow-hidden shadow-[var(--shadow-card)]">
+    <article className="group h-full flex flex-col rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] overflow-hidden shadow-[var(--shadow-card)] hover:-translate-y-1.5 hover:shadow-xl hover:border-[var(--color-primary)]/45 transition-all duration-300">
       <div className="relative aspect-[4/3] w-full overflow-hidden bg-[var(--color-surface-subtle)]">
         <img
           src={item.images?.[0] || "/images/hero_artisan_pizza_1796964880318.webp"}
@@ -31,7 +31,7 @@ export function MenuItemCard({ item }: { item: MenuItem }) {
           loading="lazy"
           decoding="async"
           referrerPolicy="no-referrer"
-          className="w-full h-full object-cover"
+          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 ease-out"
         />
         {isPremium && (
           <div className="absolute top-3 left-3">
@@ -47,7 +47,7 @@ export function MenuItemCard({ item }: { item: MenuItem }) {
             {item.location}
           </span>
         </div>
-        <h3 className="mt-2 font-display text-lg font-semibold text-[var(--color-ink)] line-clamp-1">
+        <h3 className="mt-2 font-display text-lg font-semibold text-[var(--color-ink)] group-hover:text-[var(--color-primary)] transition-colors line-clamp-1">
           {item.itemName}
         </h3>
         <p className="mt-1.5 text-sm text-[var(--color-ink-muted)] line-clamp-2 flex-1">
@@ -63,7 +63,7 @@ export function MenuItemCard({ item }: { item: MenuItem }) {
               {formatCurrency(item.price)}
             </span>
             <Button size="sm" onClick={handleView}>
-              View Details <ArrowRight className="w-3.5 h-3.5" />
+              View Details <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
             </Button>
           </div>
         </div>
