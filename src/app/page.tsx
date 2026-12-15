@@ -116,7 +116,17 @@ export default function HomePage() {
           />
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-            {featured.map((item) => <MenuItemCard key={item.id} item={item} />)}
+            {featured.map((item, idx) => (
+              <motion.div
+                key={item.id}
+                initial={{ opacity: 0, y: 16 }}
+                whileInView={{ opacity: 1, y: 0 }}
+                viewport={{ once: true, amount: 0.15 }}
+                transition={{ duration: 0.35, delay: Math.min(idx * 0.06, 0.3) }}
+              >
+                <MenuItemCard item={item} />
+              </motion.div>
+            ))}
           </div>
         )}
       </section>
@@ -128,30 +138,41 @@ export default function HomePage() {
           <h2 className="mt-1 font-display text-2xl sm:text-3xl font-bold">Pizza Categories</h2>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-          {PIZZA_CATEGORIES.map((cat) => {
+          {PIZZA_CATEGORIES.map((cat, idx) => {
             const Icon = CATEGORY_ICONS[cat];
             return (
-              <button
+              <motion.button
                 key={cat}
                 type="button"
+                initial={{ opacity: 0, y: 12 }}
+                whileInView={{ opacity: 1, y: 0 }}
+                whileHover={{ y: -3 }}
+                viewport={{ once: true, amount: 0.2 }}
+                transition={{ duration: 0.3, delay: idx * 0.05 }}
                 onClick={() => router.push(`/browse-menu?category=${encodeURIComponent(cat)}`)}
-                className="group text-left rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-5 flex items-center justify-between gap-4 hover:border-[var(--color-primary)] transition-colors cursor-pointer"
+                className="group text-left rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-5 flex items-center justify-between gap-4 hover:border-[var(--color-primary)] hover:shadow-md transition-all cursor-pointer"
               >
                 <div className="flex items-center gap-3.5 min-w-0">
-                  <div className="w-11 h-11 rounded-lg bg-[var(--color-primary-soft)] text-[var(--color-primary)] flex items-center justify-center shrink-0">
+                  <div className="w-11 h-11 rounded-lg bg-[var(--color-primary-soft)] text-[var(--color-primary)] flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
                     <Icon className="w-5 h-5" />
                   </div>
                   <span className="font-display text-base font-semibold truncate">{cat}</span>
                 </div>
-                <ArrowRight className="w-4 h-4 text-[var(--color-ink-muted)] group-hover:text-[var(--color-primary)] shrink-0" />
-              </button>
+                <ArrowRight className="w-4 h-4 text-[var(--color-ink-muted)] group-hover:text-[var(--color-primary)] group-hover:translate-x-0.5 transition-all shrink-0" />
+              </motion.button>
             );
           })}
         </div>
       </section>
 
       {/* 4. Why Choose PizzaHub? */}
-      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+      <motion.section
+        initial={{ opacity: 0, y: 18 }}
+        whileInView={{ opacity: 1, y: 0 }}
+        viewport={{ once: true, amount: 0.2 }}
+        transition={{ duration: 0.4 }}
+        className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8"
+      >
         <div className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-8 sm:p-11">
           <h2 className="font-display text-2xl sm:text-3xl font-bold mb-8">Why Choose PizzaHub?</h2>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
@@ -178,7 +199,7 @@ export default function HomePage() {
             </div>
           </div>
         </div>
-      </section>
+      </motion.section>
 
       {/* 5. How PizzaHub Works */}
       <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -188,12 +209,20 @@ export default function HomePage() {
             { step: "01", title: "Search & Filter the Menu", body: "Explore approved dishes by category, neighborhood, dietary tags, and price range." },
             { step: "02", title: "Submit Your Delivery Request", body: "Sign in as a Customer, choose a delivery date and address, and send your request directly to the kitchen." },
             { step: "03", title: "Track Kitchen Confirmation", body: "Follow status transitions in your Customer Dashboard from Pending to Accepted, Declined, or Cancelled." },
-          ].map((s) => (
-            <div key={s.step} className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-6 space-y-2.5">
+          ].map((s, idx) => (
+            <motion.div
+              key={s.step}
+              initial={{ opacity: 0, y: 14 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              whileHover={{ y: -3 }}
+              viewport={{ once: true, amount: 0.2 }}
+              transition={{ duration: 0.35, delay: idx * 0.08 }}
+              className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-6 space-y-2.5 hover:border-[var(--color-primary)]/40 hover:shadow-md transition-all"
+            >
               <span className="font-mono-tabular text-xs font-bold text-[var(--color-primary)]">Step {s.step}</span>
               <h3 className="font-display text-lg font-semibold">{s.title}</h3>
               <p className="text-sm text-[var(--color-ink-muted)]">{s.body}</p>
-            </div>
+            </motion.div>
           ))}
         </div>
       </section>
