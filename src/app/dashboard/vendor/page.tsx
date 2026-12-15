@@ -133,6 +133,19 @@ export default function VendorDashboardPage() {
     }
   };
 
+  const markCodCollected = async (orderId: string) => {
+    try {
+      await apiFetch(`/api/orders/${encodeURIComponent(orderId)}/payment-collected`, {
+        method: "PATCH",
+        requireAuth: true,
+      });
+      showToast("Marked Cash on Delivery as collected.", "success");
+      await loadAll();
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : "Could not update payment status.", "error");
+    }
+  };
+
   const handleUpgrade = async () => {
     setCheckoutBusy(true);
     try {
@@ -292,6 +305,11 @@ export default function VendorDashboardPage() {
                   </div>
                   <div className="flex gap-2">
                     <Button variant="outline" size="sm" onClick={() => setSelectedOrder(order)}>Timeline</Button>
+                    {order.status === "accepted" && order.paymentStatus !== "collected" && (
+                      <Button size="sm" variant="outline" onClick={() => markCodCollected(order.id)}>
+                        Mark COD Collected
+                      </Button>
+                    )}
                     {order.status === "pending" && (
                       <>
                         <Button variant="success" size="sm" onClick={() => handleDecision(order.id, "accepted")}><Check className="w-3.5 h-3.5" /> Accept</Button>

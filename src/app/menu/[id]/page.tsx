@@ -196,6 +196,9 @@ export default function ItemDetailsPage() {
                 <Button variant="outline" onClick={() => setShowOrder(false)}>Cancel</Button>
                 <Button type="submit" loading={submitting} className="flex-1">Confirm Pizza Order</Button>
               </div>
+              <p className="text-[11px] text-[var(--color-ink-muted)] text-center">
+                Cash on Delivery · Freshly baked to order · Free cancellation while Pending
+              </p>
             </form>
           )}
         </Card>

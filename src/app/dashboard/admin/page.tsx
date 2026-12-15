@@ -5,7 +5,7 @@ import { LayoutDashboard, Users, Pizza, Receipt, Check, X, Trash2, Ban, Unlock }
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip } from "recharts";
 import { apiFetch, ApiError } from "@/lib/api/client";
 import { formatCurrency, formatDateTime } from "@/lib/format";
-import type { AppUser, MenuItem, Transaction } from "@/types";
+import type { AppUser, MenuItem, Order, Transaction } from "@/types";
 import { useToast } from "@/providers/AppProviders";
 import { DashboardShell } from "@/components/dashboard/DashboardShell";
 import { Button, Card, EmptyState, StatusBadge } from "@/components/ui/primitives";
@@ -21,19 +21,22 @@ export default function AdminDashboardPage() {
   const [overview, setOverview] = useState<AdminOverviewRes | null>(null);
   const [users, setUsers] = useState<AppUser[]>([]);
   const [items, setItems] = useState<MenuItem[]>([]);
+  const [orders, setOrders] = useState<Order[]>([]);
   const [txs, setTxs] = useState<Transaction[]>([]);
 
   const loadAll = useCallback(async () => {
     try {
-      const [ov, u, m, t] = await Promise.all([
+      const [ov, u, m, o, t] = await Promise.all([
         apiFetch<AdminOverviewRes>("/api/admin/overview", { requireAuth: true }),
         apiFetch<{ users: AppUser[] }>("/api/admin/users", { requireAuth: true }),
         apiFetch<{ items: MenuItem[] }>("/api/admin/menu", { requireAuth: true }),
+        apiFetch<{ orders: Order[] }>("/api/admin/orders", { requireAuth: true }),
         apiFetch<{ transactions: Transaction[] }>("/api/admin/transactions", { requireAuth: true }),
       ]);
       setOverview(ov);
       setUsers(u.users);
       setItems(m.items);
+      setOrders(o.orders);
       setTxs(t.transactions);
     } catch (err) {
       showToast(err instanceof ApiError ? err.message : "Failed to load admin console.", "error");
@@ -80,6 +83,7 @@ export default function AdminDashboardPage() {
         { id: "overview", label: "Overview", icon: LayoutDashboard },
         { id: "users", label: "Manage Users", icon: Users },
         { id: "menu", label: "Manage Menu Items", icon: Pizza, badge: s?.pendingMenuItems },
+        { id: "orders", label: "All Orders", icon: Receipt, badge: orders.length },
         { id: "transactions", label: "Transactions", icon: Receipt },
       ]}
     >
@@ -168,6 +172,35 @@ export default function AdminDashboardPage() {
               </div>
             </Card>
           ))}
+        </div>
+      )}
+
+      {activeTab === "orders" && (
+        <div className="space-y-4">
+          <h1 className="font-display text-2xl sm:text-3xl font-bold">Customer Orders (Read-Only)</h1>
+          {!orders.length ? (
+            <EmptyState title="No Customer Orders Yet" />
+          ) : (
+            orders.map((order) => (
+              <Card key={order.id} className="p-4 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="font-semibold">
+                    {order.item?.itemName || "Menu Item"} × {order.quantity ?? 1} ·{" "}
+                    <span className="font-mono-tabular">
+                      {formatCurrency(order.subtotal ?? (order.unitPrice ?? order.item?.price ?? 0) * (order.quantity ?? 1))}
+                    </span>
+                  </p>
+                  <p className="text-xs text-[var(--color-ink-muted)]">
+                    Customer: {order.customer?.name || order.customerId} · Kitchen: {order.vendor?.businessName || order.vendorId}
+                  </p>
+                  <p className="text-xs text-[var(--color-ink-muted)]">
+                    Delivery {order.deliveryDate} · COD ({order.paymentStatus === "collected" ? "Collected" : "Pending Collection"})
+                  </p>
+                </div>
+                <StatusBadge status={order.status} />
+              </Card>
+            ))
+          )}
         </div>
       )}
 
