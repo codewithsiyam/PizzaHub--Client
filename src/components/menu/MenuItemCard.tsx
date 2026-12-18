@@ -2,16 +2,26 @@
 
 import React from "react";
 import { useRouter } from "next/navigation";
-import { ArrowRight, MapPin, Award } from "lucide-react";
+import { ArrowRight, MapPin, Award, Plus, Clock, Flame, Leaf } from "lucide-react";
 import type { MenuItem } from "@/types";
 import { useSession } from "@/lib/auth/auth-client";
 import { formatCurrency } from "@/lib/format";
+import { useCart } from "@/providers/CartProvider";
+import { useToast } from "@/providers/AppProviders";
 import { Button, StatusBadge } from "@/components/ui/primitives";
 
 export function MenuItemCard({ item }: { item: MenuItem }) {
   const { data: session } = useSession();
   const router = useRouter();
+  const { addItem } = useCart();
+  const { showToast } = useToast();
   const isPremium = item.vendor?.subscriptionPlan === "premium";
+
+  const handleQuickAdd = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    addItem(item, 1);
+    showToast(`${item.itemName} added to Cash on Delivery cart.`, "success");
+  };
 
   const handleView = () => {
     const target = `/menu/${item.id}`;
@@ -38,6 +48,23 @@ export function MenuItemCard({ item }: { item: MenuItem }) {
             <StatusBadge status="premium" />
           </div>
         )}
+        <div className="absolute bottom-2.5 left-2.5 flex flex-wrap gap-1.5">
+          {item.prepTimeMinutes && (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-black/70 text-white backdrop-blur-sm">
+              <Clock className="w-3 h-3" /> {item.prepTimeMinutes}m
+            </span>
+          )}
+          {item.isVegetarian && (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-700/90 text-white backdrop-blur-sm">
+              <Leaf className="w-3 h-3" /> Veg
+            </span>
+          )}
+          {item.isSpicy && (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-red-700/90 text-white backdrop-blur-sm">
+              <Flame className="w-3 h-3" /> Spicy
+            </span>
+          )}
+        </div>
       </div>
       <div className="flex-1 flex flex-col p-5">
         <div className="flex items-center justify-between gap-2 text-xs text-[var(--color-ink-muted)]">
@@ -58,13 +85,18 @@ export function MenuItemCard({ item }: { item: MenuItem }) {
             {item.vendor?.businessName || "Partner Kitchen"}
             {isPremium && <Award className="w-3.5 h-3.5 text-amber-600 shrink-0" />}
           </p>
-          <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center justify-between gap-2">
             <span className="font-mono-tabular text-xl font-bold text-[var(--color-ink)]">
               {formatCurrency(item.price)}
             </span>
-            <Button size="sm" onClick={handleView}>
-              View Details <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
-            </Button>
+            <div className="flex items-center gap-1.5">
+              <Button size="sm" variant="outline" onClick={handleQuickAdd} aria-label={`Add ${item.itemName} to cart`}>
+                <Plus className="w-3.5 h-3.5" /> Add
+              </Button>
+              <Button size="sm" onClick={handleView}>
+                Details <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+              </Button>
+            </div>
           </div>
         </div>
       </div>
