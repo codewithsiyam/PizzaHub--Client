@@ -62,7 +62,7 @@ function SignInForm() {
 
   return (
     <div className="max-w-5xl mx-auto px-4 py-12">
-      <div className="grid grid-cols-1 lg:grid-cols-12 rounded-2xl overflow-hidden border border-[var(--color-border)] bg-[var(--color-surface)] shadow-[var(--shadow-card)]">
+      <div className="grid grid-cols-1 lg:grid-cols-12 rounded-3xl overflow-hidden border border-[var(--color-border)] bg-[var(--color-surface)] shadow-[var(--shadow-elevated)] animate-fade-up">
         <div className="hidden lg:flex lg:col-span-5 relative flex-col justify-between p-8 bg-[#181311] text-white">
           <img src="/images/pizza_classic_margherita_1796964882188.webp" alt="Margherita" className="absolute inset-0 w-full h-full object-cover opacity-45" />
           <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/45 to-black/55" />

@@ -1,10 +1,15 @@
 "use client";
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
 import { CheckCircle2, AlertCircle, Info, X } from "lucide-react";
 import { consumePendingOtt, hasPendingOtt } from "@/lib/auth/auth-client";
 import { CartProvider } from "./CartProvider";
+import { FavoritesProvider } from "./FavoritesProvider";
 import { FloatingCartBar } from "@/components/layout/FloatingCartBar";
+import { ScrollProgress } from "@/components/layout/ScrollProgress";
+import { CommandPalette } from "@/components/layout/CommandPalette";
+import { AiConcierge } from "@/components/layout/AiConcierge";
 
 type Theme = "light" | "dark";
 const ThemeContext = createContext<{ theme: Theme; toggleTheme: () => void } | null>(null);
@@ -71,39 +76,61 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
   return (
     <ThemeContext.Provider value={{ theme, toggleTheme }}>
       <ToastContext.Provider value={{ showToast }}>
-        <CartProvider>
-          {children}
-          <FloatingCartBar />
-        </CartProvider>
+        <FavoritesProvider>
+          <CartProvider>
+            <ScrollProgress />
+            {children}
+            <FloatingCartBar />
+            <CommandPalette />
+            <AiConcierge />
+          </CartProvider>
+        </FavoritesProvider>
         <div
           aria-live="polite"
-          className="fixed bottom-5 right-5 z-50 flex flex-col gap-2.5 max-w-sm w-full pointer-events-none px-4 sm:px-0"
+          className="fixed bottom-5 right-5 z-[70] flex flex-col gap-2.5 max-w-sm w-full pointer-events-none px-4 sm:px-0"
         >
-          {toasts.map((t) => (
-            <div
-              key={t.id}
-              className="pointer-events-auto flex items-start gap-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] px-4 py-3 shadow-lg text-sm text-[var(--color-ink)]"
-            >
-              {t.variant === "success" && (
-                <CheckCircle2 className="w-4 h-4 text-[var(--color-success)] shrink-0 mt-0.5" />
-              )}
-              {t.variant === "error" && (
-                <AlertCircle className="w-4 h-4 text-[var(--color-danger)] shrink-0 mt-0.5" />
-              )}
-              {t.variant === "info" && (
-                <Info className="w-4 h-4 text-[var(--color-accent)] shrink-0 mt-0.5" />
-              )}
-              <p className="flex-1 leading-snug">{t.message}</p>
-              <button
-                type="button"
-                onClick={() => dismiss(t.id)}
-                className="text-[var(--color-ink-muted)] hover:text-[var(--color-ink)] p-0.5 cursor-pointer"
-                aria-label="Dismiss notification"
+          <AnimatePresence initial={false}>
+            {toasts.map((t) => (
+              <motion.div
+                key={t.id}
+                layout
+                initial={{ opacity: 0, y: 16, scale: 0.96 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, x: 40, scale: 0.96 }}
+                transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                className="pointer-events-auto relative overflow-hidden flex items-start gap-3 rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] px-4 py-3 shadow-[var(--shadow-elevated)] text-sm text-[var(--color-ink)]"
               >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-          ))}
+                {t.variant === "success" && (
+                  <CheckCircle2 className="w-4 h-4 text-[var(--color-success)] shrink-0 mt-0.5" />
+                )}
+                {t.variant === "error" && (
+                  <AlertCircle className="w-4 h-4 text-[var(--color-danger)] shrink-0 mt-0.5" />
+                )}
+                {t.variant === "info" && (
+                  <Info className="w-4 h-4 text-[var(--color-accent)] shrink-0 mt-0.5" />
+                )}
+                <p className="flex-1 leading-snug">{t.message}</p>
+                <button
+                  type="button"
+                  onClick={() => dismiss(t.id)}
+                  className="text-[var(--color-ink-muted)] hover:text-[var(--color-ink)] p-0.5 cursor-pointer"
+                  aria-label="Dismiss notification"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+                <span
+                  aria-hidden="true"
+                  className={`absolute bottom-0 left-0 h-0.5 animate-progress ${
+                    t.variant === "success"
+                      ? "bg-[var(--color-success)]"
+                      : t.variant === "error"
+                      ? "bg-[var(--color-danger)]"
+                      : "bg-[var(--color-accent)]"
+                  }`}
+                />
+              </motion.div>
+            ))}
+          </AnimatePresence>
         </div>
       </ToastContext.Provider>
     </ThemeContext.Provider>

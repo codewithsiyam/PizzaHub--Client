@@ -9,13 +9,37 @@ const fraunces = Fraunces({ subsets: ["latin"], variable: "--font-display" });
 const jakarta = Plus_Jakarta_Sans({ subsets: ["latin"], variable: "--font-sans" });
 const mono = JetBrains_Mono({ subsets: ["latin"], variable: "--font-mono" });
 
+const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://pizzahub.example";
+
 export const metadata: Metadata = {
-  title: "PizzaHub — Artisanal Pizza Ordering & Delivery Platform",
-  description:
-    "Discover local pizzerias, browse admin-reviewed menus, schedule delivery orders, and manage restaurant menus and subscriptions.",
-  icons: {
-    icon: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 3L29 26.5C24.8 28.8 20.5 29.5 16 29.5C11.5 29.5 7.2 28.8 3 26.5L16 3Z' fill='%23C83222'/%3E%3Cpath d='M3 26.5C7.2 28.8 11.5 29.5 16 29.5C20.5 29.5 24.8 28.8 29 26.5L27.2 23.2C23.6 25.1 19.9 25.7 16 25.7C12.1 25.7 8.4 25.1 4.8 23.2L3 26.5Z' fill='%23D97706'/%3E%3Ccircle cx='16' cy='14' r='2.2' fill='%23FAF7F2'/%3E%3C/svg%3E",
+  metadataBase: new URL(siteUrl),
+  title: {
+    default: "PizzaHub — Artisanal Pizza Ordering & Delivery Platform",
+    template: "%s · PizzaHub",
   },
+  description:
+    "Discover local pizzerias, browse admin-reviewed menus, schedule Cash on Delivery orders, save favorites, and manage restaurant menus and subscriptions.",
+  applicationName: "PizzaHub",
+  manifest: "/manifest.webmanifest",
+  icons: {
+    icon: [{ url: "/icon.svg", type: "image/svg+xml" }],
+    apple: [{ url: "/icon.svg" }],
+  },
+  openGraph: {
+    title: "PizzaHub — Artisanal Pizza Ordering & Delivery",
+    description:
+      "Hot & fresh artisanal pizza from local partner kitchens. Admin-reviewed menus, honest reviews, Cash on Delivery, and an AI pizza concierge.",
+    type: "website",
+    siteName: "PizzaHub",
+    images: [{ url: "/images/hero_artisan_pizza_1796964880318.webp", width: 1200, height: 630, alt: "PizzaHub artisan pizza" }],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "PizzaHub — Artisanal Pizza Ordering & Delivery",
+    description: "Browse admin-reviewed local pizzerias, save favorites, and track Cash on Delivery orders live.",
+    images: ["/images/hero_artisan_pizza_1796964880318.webp"],
+  },
+  keywords: ["pizza delivery", "artisan pizza", "Cash on Delivery", "local pizzerias", "PizzaHub"],
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
