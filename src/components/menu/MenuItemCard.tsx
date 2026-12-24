@@ -3,28 +3,58 @@
 import React, { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { ArrowRight, MapPin, Award, Plus, Clock, Flame, Leaf, Eye } from "lucide-react";
+import { motion } from "motion/react";
+import { ArrowRight, MapPin, Award, Plus, Clock, Flame, Leaf, Eye, Scale, CalendarX } from "lucide-react";
 import type { MenuItem } from "@/types";
 import { useSession } from "@/lib/auth/auth-client";
 import { formatCurrency } from "@/lib/format";
 import { useCart } from "@/providers/CartProvider";
 import { useToast } from "@/providers/AppProviders";
+import { useCompare } from "@/providers/CompareProvider";
 import { Button, RatingStars, StatusBadge } from "@/components/ui/primitives";
 import { FavoriteButton } from "./FavoriteButton";
 import { QuickViewModal } from "./QuickViewModal";
+
+function isSoldOutToday(item: MenuItem): boolean {
+  const today = new Date().toISOString().slice(0, 10);
+  return Boolean(item.soldOutDates?.includes(today));
+}
 
 export function MenuItemCard({ item }: { item: MenuItem }) {
   const { data: session } = useSession();
   const router = useRouter();
   const { addItem } = useCart();
   const { showToast } = useToast();
+  const { isCompared, toggleCompare, max } = useCompare();
   const [quickView, setQuickView] = useState(false);
   const isPremium = item.vendor?.subscriptionPlan === "premium";
+  const soldOutToday = isSoldOutToday(item);
+  const compared = isCompared(item.id);
 
   const handleQuickAdd = (e: React.MouseEvent) => {
     e.stopPropagation();
+    if (soldOutToday) {
+      showToast(`${item.itemName} is sold out today.`, "error");
+      return;
+    }
+    if ((item.options || []).some((g) => g.required)) {
+      setQuickView(true);
+      showToast(`${item.itemName} has required options — pick them in quick view.`, "info");
+      return;
+    }
     addItem(item, 1);
     showToast(`${item.itemName} added to Cash on Delivery cart.`, "success");
+  };
+
+  const handleCompare = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    const added = toggleCompare(item.id);
+    showToast(
+      added
+        ? `${item.itemName} added to compare (max ${max}).`
+        : `${item.itemName} removed from compare.`,
+      "info"
+    );
   };
 
   const handleView = () => {
@@ -40,7 +70,9 @@ export function MenuItemCard({ item }: { item: MenuItem }) {
     <>
       <article className="group relative h-full flex flex-col rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] overflow-hidden shadow-[var(--shadow-card)] hover:-translate-y-1.5 hover:shadow-[var(--shadow-elevated)] hover:border-[var(--color-primary)]/45 transition-all duration-300">
         <div className="relative aspect-[4/3] w-full overflow-hidden bg-[var(--color-surface-subtle)]">
-          <img
+          <motion.img
+            layoutId={`dish-photo-${item.id}`}
+            transition={{ layout: { duration: 0.35, ease: [0.22, 1, 0.36, 1] } }}
             src={item.images?.[0] || "/images/hero_artisan_pizza_1796964880318.webp"}
             alt={item.itemName}
             loading="lazy"
@@ -56,7 +88,28 @@ export function MenuItemCard({ item }: { item: MenuItem }) {
             </div>
           )}
 
+          {soldOutToday && (
+            <div className="absolute inset-x-0 top-1/2 -translate-y-1/2 flex justify-center pointer-events-none">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-black/75 text-white text-[11px] font-semibold backdrop-blur-sm">
+                <CalendarX className="w-3.5 h-3.5" /> Sold out today
+              </span>
+            </div>
+          )}
+
           <div className="absolute top-3 right-3 flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleCompare}
+              aria-label={compared ? `Remove ${item.itemName} from compare` : `Compare ${item.itemName}`}
+              aria-pressed={compared}
+              className={`w-8 h-8 rounded-full flex items-center justify-center backdrop-blur-md border transition-all active:scale-90 cursor-pointer ${
+                compared
+                  ? "border-[var(--color-primary)] bg-[var(--color-primary)] text-white"
+                  : "border-white/25 bg-black/35 text-white hover:bg-black/55 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+              }`}
+            >
+              <Scale className="w-3.5 h-3.5" />
+            </button>
             <button
               type="button"
               onClick={(e) => {
@@ -139,7 +192,7 @@ export function MenuItemCard({ item }: { item: MenuItem }) {
           </div>
         </div>
       </article>
-      <QuickViewModal item={quickView ? item : null} onClose={() => setQuickView(false)} />
+      <QuickViewModal key={item.id} item={quickView ? item : null} onClose={() => setQuickView(false)} />
     </>
   );
 }

@@ -6,10 +6,15 @@ import { CheckCircle2, AlertCircle, Info, X } from "lucide-react";
 import { consumePendingOtt, hasPendingOtt } from "@/lib/auth/auth-client";
 import { CartProvider } from "./CartProvider";
 import { FavoritesProvider } from "./FavoritesProvider";
+import { CompareProvider } from "./CompareProvider";
 import { FloatingCartBar } from "@/components/layout/FloatingCartBar";
 import { ScrollProgress } from "@/components/layout/ScrollProgress";
 import { CommandPalette } from "@/components/layout/CommandPalette";
 import { AiConcierge } from "@/components/layout/AiConcierge";
+import { MobileBottomNav } from "@/components/layout/MobileBottomNav";
+import { InstallPrompt } from "@/components/layout/InstallPrompt";
+import { Confetti } from "@/components/ui/Confetti";
+import { CompareBar } from "@/components/menu/CompareBar";
 
 type Theme = "light" | "dark";
 const ThemeContext = createContext<{ theme: Theme; toggleTheme: () => void } | null>(null);
@@ -49,16 +54,28 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
     if (hasPendingOtt()) {
       void consumePendingOtt();
     }
+    if ("serviceWorker" in navigator && process.env.NODE_ENV === "production") {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    }
+  }, []);
+
+  const applyTheme = useCallback((next: Theme) => {
+    document.documentElement.classList.toggle("dark", next === "dark");
+    window.localStorage.setItem("pizzahub_theme", next);
+    setTheme(next);
   }, []);
 
   const toggleTheme = useCallback(() => {
-    setTheme((prev) => {
-      const next = prev === "dark" ? "light" : "dark";
-      document.documentElement.classList.toggle("dark", next === "dark");
-      window.localStorage.setItem("pizzahub_theme", next);
-      return next;
-    });
-  }, []);
+    const next: Theme = theme === "dark" ? "light" : "dark";
+    type ViewTransitionDoc = Document & { startViewTransition?: (cb: () => void) => unknown };
+    const doc = document as ViewTransitionDoc;
+    const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (doc.startViewTransition && !reduce) {
+      doc.startViewTransition(() => applyTheme(next));
+    } else {
+      applyTheme(next);
+    }
+  }, [theme, applyTheme]);
 
   const dismiss = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -78,11 +95,17 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
       <ToastContext.Provider value={{ showToast }}>
         <FavoritesProvider>
           <CartProvider>
-            <ScrollProgress />
-            {children}
-            <FloatingCartBar />
-            <CommandPalette />
-            <AiConcierge />
+            <CompareProvider>
+              <ScrollProgress />
+              {children}
+              <FloatingCartBar />
+              <CommandPalette />
+              <AiConcierge />
+              <MobileBottomNav />
+              <CompareBar />
+              <InstallPrompt />
+              <Confetti />
+            </CompareProvider>
           </CartProvider>
         </FavoritesProvider>
         <div

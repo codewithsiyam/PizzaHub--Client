@@ -21,6 +21,13 @@ import {
   ShieldCheck,
   Filter,
   MessageSquare,
+  Download,
+  Store,
+  BadgeCheck,
+  History,
+  Globe,
+  Star,
+  Clock,
 } from "lucide-react";
 import {
   ResponsiveContainer,
@@ -43,6 +50,7 @@ import type { AppUser, MenuItem, Order, Transaction } from "@/types";
 import { useToast } from "@/providers/AppProviders";
 import { DashboardShell } from "@/components/dashboard/DashboardShell";
 import { OrderTimelineModal } from "@/components/dashboard/OrderTimelineModal";
+import { downloadCsv } from "@/lib/csv";
 import {
   Button,
   Card,
@@ -84,6 +92,50 @@ interface AdminOverviewRes {
 interface AdminUser extends AppUser {
   ordersCount?: number;
   createdAt?: string;
+}
+
+interface AdminReviewRow {
+  reviewId: string;
+  itemId: string;
+  itemName: string;
+  itemStatus?: string;
+  vendorId?: string;
+  vendorName: string;
+  customerId?: string;
+  customerName: string;
+  rating: number;
+  comment: string;
+  verified: boolean;
+  vendorReply: { text: string; createdAt: string } | null;
+  createdAt: string;
+}
+
+interface AdminComplianceVendor {
+  id: string;
+  name: string;
+  email: string;
+  businessName: string;
+  image?: string;
+  isBlocked: boolean;
+  subscriptionPlan: "free" | "premium";
+  subscriptionExpiresAt: string | null;
+  joinedAt: string | null;
+  menu: { total: number; approved: number; pending: number; rejected: number; inactive: number; limit: number | null };
+  orders: { total: number; accepted: number; pending: number; revenue: number };
+  reviews: { count: number; avg: number; replied: number };
+  autoAcceptOrders: boolean;
+  isOpenHoursConfigured: boolean;
+}
+
+interface AdminSearchRes {
+  users: { id: string; name: string; email: string; role: string; businessName?: string; isBlocked: boolean }[];
+  items: { id: string; itemName: string; status: string; category: string; price: number; vendorId: string }[];
+  orders: { id: string; status: string; subtotal: number; vendorId: string; customerId: string; deliveryDate: string; createdAt: string }[];
+  transactions: { id: string; vendorId: string; plan: string; amount: number; currency: string; status: string; createdAt: string }[];
+}
+
+function adminTodayIso(): string {
+  return new Date().toISOString().slice(0, 10);
 }
 
 const PIE_COLORS = ["#C83222", "#D97706", "#15803D", "#1D4ED8"];
@@ -138,24 +190,40 @@ export default function AdminDashboardPage() {
   const [blockBusy, setBlockBusy] = useState(false);
   const [reviewDelete, setReviewDelete] = useState<{ itemId: string; reviewId: string; name: string } | null>(null);
   const [reviewBusy, setReviewBusy] = useState(false);
+  const [adminRange, setAdminRange] = useState<7 | 30 | 90>(7);
+  const [adminReviews, setAdminReviews] = useState<AdminReviewRow[]>([]);
+  const [reviewQuery, setReviewQuery] = useState("");
+  const [reviewMaxRating, setReviewMaxRating] = useState("all");
+  const [compliance, setCompliance] = useState<AdminComplianceVendor[]>([]);
+  const [globalQuery, setGlobalQuery] = useState("");
+  const [globalResults, setGlobalResults] = useState<AdminSearchRes | null>(null);
+  const [globalBusy, setGlobalBusy] = useState(false);
 
   const loadAll = useCallback(
     async (silent = false) => {
       if (silent) setRefreshing(true);
       else setLoading(true);
+      const reviewParams = new URLSearchParams();
+      if (reviewQuery.trim()) reviewParams.set("search", reviewQuery.trim());
+      if (reviewMaxRating !== "all") reviewParams.set("maxRating", reviewMaxRating);
+      const rq = reviewParams.toString();
       try {
-        const [ov, u, m, o, t] = await Promise.all([
-          apiFetch<AdminOverviewRes>("/api/admin/overview", { requireAuth: true }),
+        const [ov, u, m, o, t, rv, vc] = await Promise.all([
+          apiFetch<AdminOverviewRes>(`/api/admin/overview?range=${adminRange}`, { requireAuth: true }),
           apiFetch<{ users: AdminUser[] }>("/api/admin/users", { requireAuth: true }),
           apiFetch<{ items: MenuItem[] }>("/api/admin/menu", { requireAuth: true }),
           apiFetch<{ orders: Order[] }>("/api/admin/orders", { requireAuth: true }),
           apiFetch<{ transactions: Transaction[] }>("/api/admin/transactions", { requireAuth: true }),
+          apiFetch<{ reviews: AdminReviewRow[]; total: number }>(`/api/admin/reviews${rq ? `?${rq}` : ""}`, { requireAuth: true }),
+          apiFetch<{ vendors: AdminComplianceVendor[] }>("/api/admin/vendors/compliance", { requireAuth: true }),
         ]);
         setOverview(ov);
         setUsers(u.users);
         setItems(m.items);
         setOrders(o.orders);
         setTxs(t.transactions);
+        setAdminReviews(rv.reviews || []);
+        setCompliance(vc.vendors || []);
       } catch (err) {
         if (!silent) showToast(err instanceof ApiError ? err.message : "Failed to load admin console.", "error");
       } finally {
@@ -163,12 +231,30 @@ export default function AdminDashboardPage() {
         setRefreshing(false);
       }
     },
-    [showToast]
+    [showToast, adminRange, reviewQuery, reviewMaxRating]
   );
 
   useEffect(() => {
     loadAll();
   }, [loadAll]);
+
+  // Global admin search (debounced)
+  useEffect(() => {
+    const q = globalQuery.trim();
+    if (!q) {
+      setGlobalResults(null);
+      setGlobalBusy(false);
+      return;
+    }
+    setGlobalBusy(true);
+    const t = window.setTimeout(() => {
+      apiFetch<AdminSearchRes>(`/api/admin/search?q=${encodeURIComponent(q)}`, { requireAuth: true })
+        .then((res) => setGlobalResults(res))
+        .catch(() => setGlobalResults(null))
+        .finally(() => setGlobalBusy(false));
+    }, 350);
+    return () => window.clearTimeout(t);
+  }, [globalQuery]);
 
   // Refresh detail item when items list changes
   useEffect(() => {
@@ -324,6 +410,71 @@ export default function AdminDashboardPage() {
     }
   };
 
+  const exportUsersCsv = () => {
+    if (filteredUsers.length === 0) return showToast("No users to export.", "info");
+    downloadCsv(`pizzahub-users-${adminTodayIso()}.csv`, [
+      ["User ID", "Name", "Email", "Role", "Business", "Phone", "Plan", "Blocked", "Orders", "Slice Points", "Joined"],
+      ...filteredUsers.map((u) => [
+        u.id, u.name, u.email, u.role, u.businessName || "", u.phone || "",
+        u.role === "vendor" ? u.subscriptionPlan || "free" : "",
+        u.isBlocked ? "Yes" : "No", u.ordersCount ?? 0, u.loyaltyPoints ?? 0, u.createdAt || "",
+      ]),
+    ]);
+    showToast("Users exported as CSV.", "success");
+  };
+
+  const exportOrdersCsv = () => {
+    if (filteredOrders.length === 0) return showToast("No orders to export.", "info");
+    downloadCsv(`pizzahub-admin-orders-${adminTodayIso()}.csv`, [
+      ["Order ID", "Status", "Customer", "Vendor", "Dish", "Quantity", "Total (USD)", "COD Status", "Payment", "Delivery Date", "Address", "Created At"],
+      ...filteredOrders.map((o) => [
+        o.id, o.status, o.customer?.name || o.customerId, o.vendor?.businessName || o.vendorId,
+        o.item?.itemName || o.items?.[0]?.itemName || "",
+        o.quantity ?? o.items?.reduce((s, l) => s + l.quantity, 0) ?? 1,
+        (o.subtotal ?? (o.unitPrice ?? o.item?.price ?? 0) * (o.quantity ?? 1)).toFixed(2),
+        o.paymentStatus === "collected" ? "Collected" : "Pending",
+        o.paymentMethod || "Cash on Delivery", o.deliveryDate, o.deliveryAddress, o.createdAt,
+      ]),
+    ]);
+    showToast("Orders exported as CSV.", "success");
+  };
+
+  const exportTxsCsv = () => {
+    if (filteredTxs.length === 0) return showToast("No transactions to export.", "info");
+    downloadCsv(`pizzahub-transactions-${adminTodayIso()}.csv`, [
+      ["Transaction ID", "Vendor", "Plan", "Amount", "Currency", "Status", "Stripe Session", "Created At"],
+      ...filteredTxs.map((tx) => [
+        tx.id, tx.vendor?.businessName || tx.vendor?.name || tx.vendorId, tx.plan,
+        tx.amount, tx.currency, tx.status, tx.stripeSessionId, tx.createdAt,
+      ]),
+    ]);
+    showToast("Transactions exported as CSV.", "success");
+  };
+
+  const exportMenuCsv = () => {
+    if (filteredItems.length === 0) return showToast("No menu items to export.", "info");
+    downloadCsv(`pizzahub-admin-menu-${adminTodayIso()}.csv`, [
+      ["Item ID", "Name", "Vendor", "Category", "Price", "Status", "Rating", "Reviews", "Moderation Note", "Created At"],
+      ...filteredItems.map((i) => [
+        i.id, i.itemName, i.vendor?.businessName || i.vendorId, i.category, i.price.toFixed(2),
+        i.status, i.rating ?? 0, i.ratingCount ?? 0, i.moderationNote || "", i.createdAt,
+      ]),
+    ]);
+    showToast("Menu exported as CSV.", "success");
+  };
+
+  const exportReviewsCsv = () => {
+    if (adminReviews.length === 0) return showToast("No reviews to export.", "info");
+    downloadCsv(`pizzahub-review-moderation-${adminTodayIso()}.csv`, [
+      ["Review ID", "Dish", "Vendor", "Customer", "Rating", "Verified", "Comment", "Vendor Reply", "Created At"],
+      ...adminReviews.map((r) => [
+        r.reviewId, r.itemName, r.vendorName, r.customerName, r.rating, r.verified ? "Yes" : "No",
+        r.comment, r.vendorReply?.text || "", r.createdAt,
+      ]),
+    ]);
+    showToast("Reviews exported as CSV.", "success");
+  };
+
   const s = overview?.stats;
 
   const filteredUsers = useMemo(() => {
@@ -412,8 +563,11 @@ export default function AdminDashboardPage() {
         { id: "overview", label: "Overview", icon: LayoutDashboard },
         { id: "users", label: "Manage Users", icon: Users },
         { id: "menu", label: "Manage Menu Items", icon: Pizza, badge: s?.pendingMenuItems },
+        { id: "reviews", label: "Reviews", icon: MessageSquare, badge: adminReviews.length || undefined },
         { id: "orders", label: "All Orders", icon: Receipt, badge: s?.pendingOrders ?? orders.length },
         { id: "transactions", label: "Transactions", icon: CreditCard },
+        { id: "vendors", label: "Vendor Compliance", icon: Store },
+        { id: "search", label: "Global Search", icon: Globe },
       ]}
     >
       {activeTab === "overview" && (
@@ -464,11 +618,29 @@ export default function AdminDashboardPage() {
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
                     <div>
                       <h2 className="font-display text-lg font-semibold">Orders Trend</h2>
-                      <p className="text-xs text-[var(--color-ink-muted)]">Daily orders and accepted order value · last 7 days</p>
+                      <p className="text-xs text-[var(--color-ink-muted)]">Daily orders and accepted order value · last {adminRange} days</p>
                     </div>
-                    <span className="inline-flex items-center gap-1.5 text-xs text-[var(--color-ink-muted)]">
-                      <ShieldCheck className="w-3.5 h-3.5 text-[var(--color-primary)]" /> Strictly read-only orders
-                    </span>
+                    <div className="flex flex-wrap items-center gap-3">
+                      <div className="inline-flex rounded-full border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-0.5" role="group" aria-label="Overview date range">
+                        {([7, 30, 90] as const).map((r) => (
+                          <button
+                            key={r}
+                            type="button"
+                            aria-pressed={adminRange === r}
+                            onClick={() => setAdminRange(r)}
+                            className={cn(
+                              "px-2.5 py-1 rounded-full text-[11px] font-semibold transition-colors cursor-pointer",
+                              adminRange === r ? "gradient-primary text-white" : "text-[var(--color-ink-muted)] hover:text-[var(--color-ink)]"
+                            )}
+                          >
+                            {r}d
+                          </button>
+                        ))}
+                      </div>
+                      <span className="inline-flex items-center gap-1.5 text-xs text-[var(--color-ink-muted)]">
+                        <ShieldCheck className="w-3.5 h-3.5 text-[var(--color-primary)]" /> Strictly read-only orders
+                      </span>
+                    </div>
                   </div>
                   <div className="h-72">
                     <ResponsiveContainer width="100%" height="100%">
@@ -574,6 +746,9 @@ export default function AdminDashboardPage() {
                 {filteredUsers.length} of {users.length} users · {pendingReviewCount} customer reviews across menu
               </p>
             </div>
+            <Button variant="outline" size="sm" onClick={exportUsersCsv}>
+              <Download className="w-3.5 h-3.5" /> Export CSV
+            </Button>
           </div>
 
           <Card className="p-4 flex flex-col sm:flex-row gap-3">
@@ -653,6 +828,9 @@ export default function AdminDashboardPage() {
                 Review vendor submissions. New items are Pending until approved. Free vendors are limited to 3 active dishes.
               </p>
             </div>
+            <Button variant="outline" size="sm" onClick={exportMenuCsv}>
+              <Download className="w-3.5 h-3.5" /> Export Menu CSV
+            </Button>
           </div>
 
           <Card className="p-4 space-y-3">
@@ -812,11 +990,16 @@ export default function AdminDashboardPage() {
 
       {activeTab === "orders" && (
         <div className="space-y-5">
-          <div>
-            <h1 className="font-display text-2xl sm:text-3xl font-bold">Customer Orders <span className="text-base font-sans font-medium text-[var(--color-ink-muted)]">(Read-Only)</span></h1>
-            <p className="text-xs text-[var(--color-ink-muted)] mt-1">
-              Admin console is audit-only for orders. Kitchens accept or reject requests; customers may cancel while pending.
-            </p>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h1 className="font-display text-2xl sm:text-3xl font-bold">Customer Orders <span className="text-base font-sans font-medium text-[var(--color-ink-muted)]">(Read-Only)</span></h1>
+              <p className="text-xs text-[var(--color-ink-muted)] mt-1">
+                Admin console is audit-only for orders. Kitchens accept or reject requests; customers may cancel while pending.
+              </p>
+            </div>
+            <Button variant="outline" size="sm" onClick={exportOrdersCsv}>
+              <Download className="w-3.5 h-3.5" /> Export Orders CSV
+            </Button>
           </div>
 
           <Card className="p-4 flex flex-col sm:flex-row gap-3">
@@ -872,11 +1055,16 @@ export default function AdminDashboardPage() {
 
       {activeTab === "transactions" && (
         <div className="space-y-5">
-          <div>
-            <h1 className="font-display text-2xl sm:text-3xl font-bold">Transactions <span className="text-base font-sans font-medium text-[var(--color-ink-muted)]">(Read-Only)</span></h1>
-            <p className="text-xs text-[var(--color-ink-muted)] mt-1">
-              Vendor Premium subscription ledger. Transactions are immutable and strictly read-only.
-            </p>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h1 className="font-display text-2xl sm:text-3xl font-bold">Transactions <span className="text-base font-sans font-medium text-[var(--color-ink-muted)]">(Read-Only)</span></h1>
+              <p className="text-xs text-[var(--color-ink-muted)] mt-1">
+                Vendor Premium subscription ledger. Transactions are immutable and strictly read-only.
+              </p>
+            </div>
+            <Button variant="outline" size="sm" onClick={exportTxsCsv}>
+              <Download className="w-3.5 h-3.5" /> Export Transactions CSV
+            </Button>
           </div>
           <Card className="p-4">
             <div className="relative">
@@ -908,6 +1096,276 @@ export default function AdminDashboardPage() {
                   </div>
                 </Card>
               ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {activeTab === "reviews" && (
+        <div className="space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h1 className="font-display text-2xl sm:text-3xl font-bold">Review Moderation</h1>
+              <p className="text-xs text-[var(--color-ink-muted)] mt-1">
+                {adminReviews.length} review{adminReviews.length === 1 ? "" : "s"} shown across all dishes. Remove spam or abusive reviews; ratings recalculate instantly.
+              </p>
+            </div>
+            <Button variant="outline" size="sm" onClick={exportReviewsCsv}>
+              <Download className="w-3.5 h-3.5" /> Export Reviews CSV
+            </Button>
+          </div>
+
+          <Card className="p-4 flex flex-col sm:flex-row gap-3">
+            <div className="relative flex-1">
+              <Search className="w-4 h-4 text-[var(--color-ink-muted)] absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <Input
+                value={reviewQuery}
+                onChange={(e) => setReviewQuery(e.target.value)}
+                placeholder="Search by dish, customer, comment or kitchen…"
+                className="pl-10"
+                aria-label="Search reviews"
+              />
+            </div>
+            <Select value={reviewMaxRating} onChange={(e) => setReviewMaxRating(e.target.value)} aria-label="Filter by maximum rating" className="sm:w-48">
+              <option value="all">All ratings</option>
+              <option value="1">1 star only</option>
+              <option value="2">Up to 2 stars</option>
+              <option value="3">Up to 3 stars</option>
+              <option value="4">Up to 4 stars</option>
+            </Select>
+          </Card>
+
+          {loading ? (
+            <div className="space-y-3">
+              {Array.from({ length: 3 }).map((_, i) => <Skeleton key={i} className="h-28 rounded-2xl" />)}
+            </div>
+          ) : adminReviews.length === 0 ? (
+            <EmptyState icon={<MessageSquare className="w-5 h-5" />} title="No reviews match" description="Reviews left on approved dishes appear here. Try clearing the search or rating filter." />
+          ) : (
+            <div className="space-y-3">
+              {adminReviews.map((r) => (
+                <Card key={r.reviewId} className="p-4 sm:p-5 space-y-2.5">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="font-semibold text-sm">
+                        {r.itemName} <span className="font-normal text-[var(--color-ink-muted)]">· {r.vendorName}</span>
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2 mt-1">
+                        <RatingStars value={r.rating} count={0} size="xs" />
+                        <span className="text-xs text-[var(--color-ink-secondary)]">{r.customerName}</span>
+                        {r.verified && (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-[var(--color-success-bg)] text-[var(--color-success)]">
+                            <BadgeCheck className="w-3 h-3" /> Verified order
+                          </span>
+                        )}
+                        <span className="text-[11px] text-[var(--color-ink-muted)] font-mono-tabular">{formatDateTime(r.createdAt)}</span>
+                      </div>
+                    </div>
+                    <Button
+                      variant="danger"
+                      size="sm"
+                      onClick={() => setReviewDelete({ itemId: r.itemId, reviewId: r.reviewId, name: r.customerName })}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" /> Remove
+                    </Button>
+                  </div>
+                  {r.comment && <p className="text-sm text-[var(--color-ink-secondary)] leading-relaxed">{r.comment}</p>}
+                  {r.vendorReply && (
+                    <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-3.5 py-2.5 text-xs">
+                      <p className="font-semibold text-[var(--color-primary)] mb-0.5">Vendor reply</p>
+                      <p className="text-[var(--color-ink-secondary)]">{r.vendorReply.text}</p>
+                    </div>
+                  )}
+                </Card>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {activeTab === "vendors" && (
+        <div className="space-y-5">
+          <div>
+            <h1 className="font-display text-2xl sm:text-3xl font-bold">Vendor Compliance</h1>
+            <p className="text-xs text-[var(--color-ink-muted)] mt-1">
+              Plan limits, menu approval counts, order activity, review engagement and storefront readiness for every partner kitchen.
+            </p>
+          </div>
+
+          {loading ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+              {Array.from({ length: 3 }).map((_, i) => <Skeleton key={i} className="h-56 rounded-2xl" />)}
+            </div>
+          ) : compliance.length === 0 ? (
+            <EmptyState icon={<Store className="w-5 h-5" />} title="No vendor kitchens yet" description="Registered vendor accounts will appear here with plan and menu compliance details." />
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+              {compliance.map((v) => {
+                const overLimit = v.menu.limit !== null && v.menu.approved > v.menu.limit;
+                const nearLimit = v.menu.limit !== null && v.menu.approved === v.menu.limit;
+                return (
+                  <Card key={v.id} className={cn("p-5 space-y-3", overLimit && "border-[var(--color-danger-border)]")}>
+                    <div className="flex items-start gap-3">
+                      {v.image ? (
+                        <img src={v.image} alt={v.businessName} className="w-11 h-11 rounded-xl object-cover border border-[var(--color-border)] shrink-0" />
+                      ) : (
+                        <span className="w-11 h-11 rounded-xl gradient-primary text-white text-sm font-bold flex items-center justify-center shrink-0">
+                          {(v.businessName || "V").slice(0, 2).toUpperCase()}
+                        </span>
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <p className="font-semibold truncate">{v.businessName}</p>
+                        <p className="text-[11px] text-[var(--color-ink-muted)] truncate">{v.email}</p>
+                        <div className="flex flex-wrap gap-1.5 mt-1.5">
+                          <StatusBadge status={v.subscriptionPlan} />
+                          {v.isBlocked && <StatusBadge status="blocked" />}
+                          {v.autoAcceptOrders && (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-[var(--color-info-bg)] text-[var(--color-info)]">
+                              Auto-accept
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 text-xs">
+                      <div className="rounded-xl bg-[var(--color-surface-subtle)] p-2.5">
+                        <p className="text-[10px] uppercase tracking-wide text-[var(--color-ink-muted)]">Menu</p>
+                        <p className={cn("font-mono-tabular font-bold text-base mt-0.5", overLimit ? "text-[var(--color-danger)]" : nearLimit ? "text-[var(--color-warning)]" : "")}>
+                          {v.menu.approved}{v.menu.limit !== null ? ` / ${v.menu.limit}` : ""}
+                        </p>
+                        <p className="text-[10px] text-[var(--color-ink-muted)]">
+                          {v.menu.pending} pending · {v.menu.rejected} rejected
+                        </p>
+                      </div>
+                      <div className="rounded-xl bg-[var(--color-surface-subtle)] p-2.5">
+                        <p className="text-[10px] uppercase tracking-wide text-[var(--color-ink-muted)]">Revenue</p>
+                        <p className="font-mono-tabular font-bold text-base mt-0.5">{formatCurrency(v.orders.revenue)}</p>
+                        <p className="text-[10px] text-[var(--color-ink-muted)]">
+                          {v.orders.accepted} accepted · {v.orders.pending} pending
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-[var(--color-ink-muted)]">
+                      <span className="inline-flex items-center gap-1">
+                        <Star className="w-3 h-3 text-amber-500" /> {v.reviews.count ? `${v.reviews.avg} avg` : "No reviews"} · {v.reviews.replied}/{v.reviews.count} replied
+                      </span>
+                      <span className={cn("inline-flex items-center gap-1", !v.isOpenHoursConfigured && "text-[var(--color-warning)]")}>
+                        <Clock className="w-3 h-3" /> {v.isOpenHoursConfigured ? "Hours set" : "Hours not set"}
+                      </span>
+                      {v.subscriptionExpiresAt && (
+                        <span className="inline-flex items-center gap-1">Renews {formatDate(v.subscriptionExpiresAt)}</span>
+                      )}
+                    </div>
+                  </Card>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {activeTab === "search" && (
+        <div className="space-y-5">
+          <div>
+            <h1 className="font-display text-2xl sm:text-3xl font-bold">Global Search</h1>
+            <p className="text-xs text-[var(--color-ink-muted)] mt-1">
+              One query across users, dishes, orders and transactions.
+            </p>
+          </div>
+          <Card className="p-4">
+            <div className="relative">
+              <Search className="w-4 h-4 text-[var(--color-ink-muted)] absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <Input
+                value={globalQuery}
+                onChange={(e) => setGlobalQuery(e.target.value)}
+                placeholder="Search users, dishes, order IDs, transactions…"
+                className="pl-10 h-12"
+                aria-label="Global admin search"
+                autoFocus
+              />
+            </div>
+          </Card>
+
+          {globalBusy ? (
+            <div className="space-y-3">
+              {Array.from({ length: 3 }).map((_, i) => <Skeleton key={i} className="h-16 rounded-2xl" />)}
+            </div>
+          ) : !globalQuery.trim() ? (
+            <EmptyState icon={<Globe className="w-5 h-5" />} title="Search the whole platform" description="Type a name, email, dish, order ID or transaction reference to see grouped results." />
+          ) : !globalResults ||
+            (globalResults.users.length === 0 && globalResults.items.length === 0 && globalResults.orders.length === 0 && globalResults.transactions.length === 0) ? (
+            <EmptyState icon={<Search className="w-5 h-5" />} title="Nothing matched" description={`No users, dishes, orders or transactions matched “${globalQuery.trim()}”.`} />
+          ) : (
+            <div className="space-y-5">
+              {globalResults.users.length > 0 && (
+                <Card className="p-4 space-y-2">
+                  <p className="text-xs font-bold uppercase tracking-wide text-[var(--color-ink-muted)] inline-flex items-center gap-1.5"><Users className="w-3.5 h-3.5" /> Users ({globalResults.users.length})</p>
+                  {globalResults.users.map((u) => (
+                    <button
+                      key={u.id}
+                      type="button"
+                      onClick={() => { setUserQuery(u.email || u.name); setActiveTab("users"); }}
+                      className="w-full text-left flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--color-border)] px-3.5 py-2.5 hover:border-[var(--color-primary)] hover:bg-[var(--color-primary-soft)]/40 transition-colors cursor-pointer"
+                    >
+                      <span className="text-sm font-medium">{u.name} <span className="text-xs text-[var(--color-ink-muted)]">({u.email})</span></span>
+                      <span className="flex items-center gap-1.5"><StatusBadge status={u.role} />{u.isBlocked && <StatusBadge status="blocked" />}</span>
+                    </button>
+                  ))}
+                </Card>
+              )}
+              {globalResults.items.length > 0 && (
+                <Card className="p-4 space-y-2">
+                  <p className="text-xs font-bold uppercase tracking-wide text-[var(--color-ink-muted)] inline-flex items-center gap-1.5"><Pizza className="w-3.5 h-3.5" /> Menu Items ({globalResults.items.length})</p>
+                  {globalResults.items.map((i) => {
+                    const full = items.find((x) => x.id === i.id);
+                    return (
+                      <button
+                        key={i.id}
+                        type="button"
+                        onClick={() => { if (full) { setDetailItem(full); } else { setMenuQuery(i.itemName); setActiveTab("menu"); } }}
+                        className="w-full text-left flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--color-border)] px-3.5 py-2.5 hover:border-[var(--color-primary)] hover:bg-[var(--color-primary-soft)]/40 transition-colors cursor-pointer"
+                      >
+                        <span className="text-sm font-medium">{i.itemName} <span className="text-xs text-[var(--color-ink-muted)]">· {i.category} · {formatCurrency(i.price)}</span></span>
+                        <StatusBadge status={i.status} />
+                      </button>
+                    );
+                  })}
+                </Card>
+              )}
+              {globalResults.orders.length > 0 && (
+                <Card className="p-4 space-y-2">
+                  <p className="text-xs font-bold uppercase tracking-wide text-[var(--color-ink-muted)] inline-flex items-center gap-1.5"><Receipt className="w-3.5 h-3.5" /> Orders ({globalResults.orders.length})</p>
+                  {globalResults.orders.map((o) => (
+                    <button
+                      key={o.id}
+                      type="button"
+                      onClick={() => { const full = orders.find((x) => x.id === o.id); if (full) setSelectedOrder(full); else { setOrderQuery(o.id); setActiveTab("orders"); } }}
+                      className="w-full text-left flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--color-border)] px-3.5 py-2.5 hover:border-[var(--color-primary)] hover:bg-[var(--color-primary-soft)]/40 transition-colors cursor-pointer"
+                    >
+                      <span className="text-sm font-mono-tabular">{o.id} <span className="text-xs font-sans text-[var(--color-ink-muted)]">· {formatCurrency(o.subtotal)} · {formatDateTime(o.createdAt)}</span></span>
+                      <StatusBadge status={o.status} />
+                    </button>
+                  ))}
+                </Card>
+              )}
+              {globalResults.transactions.length > 0 && (
+                <Card className="p-4 space-y-2">
+                  <p className="text-xs font-bold uppercase tracking-wide text-[var(--color-ink-muted)] inline-flex items-center gap-1.5"><CreditCard className="w-3.5 h-3.5" /> Transactions ({globalResults.transactions.length})</p>
+                  {globalResults.transactions.map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => { setTxQuery(t.id); setActiveTab("transactions"); }}
+                      className="w-full text-left flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--color-border)] px-3.5 py-2.5 hover:border-[var(--color-primary)] hover:bg-[var(--color-primary-soft)]/40 transition-colors cursor-pointer"
+                    >
+                      <span className="text-sm font-mono-tabular">{t.id} <span className="text-xs font-sans text-[var(--color-ink-muted)]">· {t.plan} · {formatCurrency(t.amount, t.currency)}</span></span>
+                      <StatusBadge status={t.status} />
+                    </button>
+                  ))}
+                </Card>
+              )}
             </div>
           )}
         </div>
@@ -969,8 +1427,44 @@ export default function AdminDashboardPage() {
                     Moderation note: {detailItem.moderationNote}
                   </p>
                 )}
+                {(detailItem.options?.length || 0) > 0 && (
+                  <div className="text-xs space-y-1">
+                    <p className="font-semibold text-[var(--color-ink-secondary)]">Dish options</p>
+                    {detailItem.options!.map((g) => (
+                      <p key={g.id} className="text-[var(--color-ink-muted)]">
+                        <span className="font-medium text-[var(--color-ink-secondary)]">{g.name}</span>
+                        {g.required ? " (required)" : " (optional)"}: {g.choices.map((c) => `${c.label}${c.priceDelta ? ` ${c.priceDelta > 0 ? "+" : ""}$${c.priceDelta}` : ""}`).join(", ")}
+                      </p>
+                    ))}
+                  </div>
+                )}
+                {(detailItem.calories || (detailItem.allergens?.length || 0) > 0 || (detailItem.ingredients?.length || 0) > 0) && (
+                  <div className="text-[11px] text-[var(--color-ink-muted)] space-y-1">
+                    {detailItem.calories ? <p><strong className="text-[var(--color-ink-secondary)]">Calories:</strong> {detailItem.calories} kcal</p> : null}
+                    {(detailItem.allergens?.length || 0) > 0 && <p><strong className="text-[var(--color-ink-secondary)]">Allergens:</strong> {detailItem.allergens!.join(", ")}</p>}
+                    {(detailItem.ingredients?.length || 0) > 0 && <p><strong className="text-[var(--color-ink-secondary)]">Ingredients:</strong> {detailItem.ingredients!.join(", ")}</p>}
+                  </div>
+                )}
               </div>
             </div>
+
+            {(detailItem.moderationHistory?.length || 0) > 0 && (
+              <div className="border-t border-[var(--color-border)] pt-4">
+                <h4 className="font-display text-lg font-semibold inline-flex items-center gap-2 mb-3">
+                  <History className="w-4 h-4 text-[var(--color-primary)]" /> Moderation History
+                </h4>
+                <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+                  {[...detailItem.moderationHistory!].reverse().map((ev, idx) => (
+                    <div key={`${ev.timestamp}_${idx}`} className="flex flex-wrap items-start gap-2.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)]/60 px-3 py-2 text-xs">
+                      <StatusBadge status={ev.status} />
+                      <span className="text-[11px] text-[var(--color-ink-muted)] font-mono-tabular">{formatDateTime(ev.timestamp)}</span>
+                      <span className="text-[11px] text-[var(--color-ink-muted)] capitalize">by {ev.actorRole}</span>
+                      {ev.note && <p className="w-full text-[var(--color-ink-secondary)]">{ev.note}</p>}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {detailItem.images.length > 1 && (
               <div className="flex gap-2 overflow-x-auto hide-scrollbar pb-1">

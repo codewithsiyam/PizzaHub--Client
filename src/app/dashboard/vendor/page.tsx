@@ -26,6 +26,14 @@ import {
   AlertCircle,
   ImageIcon,
   RotateCcw,
+  MessageSquare,
+  Store,
+  Percent,
+  Repeat,
+  Users,
+  CalendarX,
+  Tag,
+  Receipt,
 } from "lucide-react";
 import {
   ResponsiveContainer,
@@ -41,11 +49,21 @@ import {
 } from "recharts";
 import { apiFetch, ApiError } from "@/lib/api/client";
 import { formatCurrency, formatDate, formatDateTime } from "@/lib/format";
-import { PIZZA_CATEGORIES, type MenuItem, type Order, type OrderStatus, type PizzaCategory, type Transaction } from "@/types";
+import { PIZZA_CATEGORIES, type MenuItem, type MenuItemReview, type MenuOptionGroup, type Order, type OrderStatus, type PizzaCategory, type Transaction } from "@/types";
 import { useToast } from "@/providers/AppProviders";
 import { DashboardShell } from "@/components/dashboard/DashboardShell";
 import { ProfileSettingsPanel } from "@/components/dashboard/ProfileSettingsPanel";
+import { VendorStorefrontPanel } from "@/components/dashboard/VendorStorefrontPanel";
 import { OrderTimelineModal } from "@/components/dashboard/OrderTimelineModal";
+import {
+  DishExtrasFields,
+  EMPTY_EXTRAS,
+  MenuOptionsEditor,
+  extrasToPayload,
+  type DishExtrasDraft,
+} from "@/components/dashboard/MenuOptionsEditor";
+import { downloadCsv } from "@/lib/csv";
+import { playSound } from "@/lib/sound";
 import {
   Button,
   Card,
@@ -67,8 +85,16 @@ interface VendorAnalytics {
   codCollected: number;
   codPending: number;
   acceptanceRate: number;
+  cancellationRate?: number;
+  repeatCustomerRate?: number;
+  uniqueCustomers?: number;
+  repeatCustomers?: number;
+  avgOrderValue?: number;
+  range?: number;
   daily: { date: string; label: string; orders: number; revenue: number }[];
   topItems: { itemId: string; name: string; quantity: number; revenue: number }[];
+  hourly?: { hour: number; label: string; orders: number }[];
+  peakHours?: { hour: number; label: string; orders: number }[];
 }
 
 interface VendorMenuRes {
@@ -107,9 +133,8 @@ function orderAmount(order: Order): number {
   return order.subtotal ?? (order.unitPrice ?? order.item?.price ?? 0) * (order.quantity ?? 1);
 }
 
-function csvEscape(value: string | number): string {
-  const s = String(value ?? "");
-  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+function todayIso(): string {
+  return new Date().toISOString().slice(0, 10);
 }
 
 export default function VendorDashboardPage() {
@@ -139,6 +164,13 @@ export default function VendorDashboardPage() {
   const [rejectTarget, setRejectTarget] = useState<Order | null>(null);
   const [rejectNote, setRejectNote] = useState("");
   const [decisionBusy, setDecisionBusy] = useState(false);
+  const [vendorRange, setVendorRange] = useState<7 | 30 | 90>(7);
+  const [selectedItemIds, setSelectedItemIds] = useState<string[]>([]);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [soldOutBusyId, setSoldOutBusyId] = useState<string | null>(null);
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+  const [replyBusyId, setReplyBusyId] = useState<string | null>(null);
+  const prevPendingRef = useRef<number | null>(null);
 
   // Add item form
   const [itemName, setItemName] = useState("");
@@ -150,6 +182,10 @@ export default function VendorDashboardPage() {
   const [prepTimeMinutes, setPrepTimeMinutes] = useState("");
   const [isVegetarian, setIsVegetarian] = useState(false);
   const [isSpicy, setIsSpicy] = useState(false);
+  const [addOptions, setAddOptions] = useState<MenuOptionGroup[]>([]);
+  const [addExtras, setAddExtras] = useState<DishExtrasDraft>(EMPTY_EXTRAS);
+  const [editOptions, setEditOptions] = useState<MenuOptionGroup[]>([]);
+  const [editExtras, setEditExtras] = useState<DishExtrasDraft>(EMPTY_EXTRAS);
   const [uploading, setUploading] = useState(false);
   const [creating, setCreating] = useState(false);
   const [checkoutBusy, setCheckoutBusy] = useState(false);
@@ -163,7 +199,7 @@ export default function VendorDashboardPage() {
       try {
         const [m, o, s] = await Promise.all([
           apiFetch<VendorMenuRes>("/api/menu/vendor/mine", { requireAuth: true }),
-          apiFetch<VendorOrdersRes>("/api/orders/vendor", { requireAuth: true }),
+          apiFetch<VendorOrdersRes>(`/api/orders/vendor?range=${vendorRange}`, { requireAuth: true }),
           apiFetch<SubRes>("/api/subscriptions/status", { requireAuth: true }),
         ]);
         if (!mounted.current) return;
@@ -179,7 +215,7 @@ export default function VendorDashboardPage() {
         }
       }
     },
-    [showToast]
+    [showToast, vendorRange]
   );
 
   useEffect(() => {
@@ -190,13 +226,35 @@ export default function VendorDashboardPage() {
     };
   }, [loadAll]);
 
-  // Live polling for pending orders
+  // Honour ?tab=storefront deep links (Command Palette / notifications)
+  useEffect(() => {
+    const tab = new URLSearchParams(window.location.search).get("tab");
+    if (tab) setActiveTab(tab);
+    const onOpenStorefront = () => setActiveTab("storefront");
+    window.addEventListener("pizzahub:open-storefront-tab", onOpenStorefront);
+    return () => window.removeEventListener("pizzahub:open-storefront-tab", onOpenStorefront);
+  }, []);
+
+  // Live polling for incoming orders + sound/toast alert when a new pending order arrives
   const pendingOrders = ordersData?.stats.pendingOrders || 0;
   useEffect(() => {
-    if (pendingOrders <= 0) return;
-    const id = window.setInterval(() => loadAll(true), 20000);
-    return () => window.clearInterval(id);
-  }, [pendingOrders, loadAll]);
+    if (prevPendingRef.current !== null && pendingOrders > prevPendingRef.current) {
+      const diff = pendingOrders - prevPendingRef.current;
+      showToast(`${diff === 1 ? "New order" : `${diff} new orders`} received — review and accept!`, "success");
+      playSound("notify");
+    }
+    prevPendingRef.current = pendingOrders;
+  }, [pendingOrders, showToast]);
+
+  useEffect(() => {
+    const id = window.setInterval(() => loadAll(true), 25000);
+    const onFocus = () => loadAll(true);
+    window.addEventListener("focus", onFocus);
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [loadAll]);
 
   const resetAddForm = () => {
     setItemName("");
@@ -208,6 +266,8 @@ export default function VendorDashboardPage() {
     setPrepTimeMinutes("");
     setIsVegetarian(false);
     setIsSpicy(false);
+    setAddOptions([]);
+    setAddExtras(EMPTY_EXTRAS);
   };
 
   const handleImgUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -255,6 +315,8 @@ export default function VendorDashboardPage() {
       if (prepTimeMinutes.trim()) payload.prepTimeMinutes = Number(prepTimeMinutes);
       payload.isVegetarian = isVegetarian;
       payload.isSpicy = isSpicy;
+      Object.assign(payload, extrasToPayload(addExtras));
+      if (addOptions.length > 0) payload.options = addOptions;
       await apiFetch("/api/menu/vendor", {
         method: "POST",
         requireAuth: true,
@@ -282,6 +344,12 @@ export default function VendorDashboardPage() {
       isVegetarian: Boolean(item.isVegetarian),
       isSpicy: Boolean(item.isSpicy),
     });
+    setEditOptions(item.options || []);
+    setEditExtras({
+      calories: item.calories ? String(item.calories) : "",
+      allergens: (item.allergens || []).join(", "),
+      ingredients: (item.ingredients || []).join(", "),
+    });
   };
 
   const submitEdit = async (e: React.FormEvent) => {
@@ -298,6 +366,8 @@ export default function VendorDashboardPage() {
         isSpicy: editForm.isSpicy,
       };
       if (editForm.prepTimeMinutes.trim()) payload.prepTimeMinutes = Number(editForm.prepTimeMinutes);
+      Object.assign(payload, extrasToPayload(editExtras));
+      payload.options = editOptions;
       const res = await apiFetch<{ item: MenuItem }>(`/api/menu/vendor/${encodeURIComponent(editTarget.id)}`, {
         method: "PATCH",
         requireAuth: true,
@@ -346,6 +416,17 @@ export default function VendorDashboardPage() {
     setPrepTimeMinutes(item.prepTimeMinutes ? String(item.prepTimeMinutes) : "");
     setIsVegetarian(Boolean(item.isVegetarian));
     setIsSpicy(Boolean(item.isSpicy));
+    setAddOptions(
+      (item.options || []).map((g) => ({
+        ...g,
+        choices: g.choices.map((c) => ({ ...c })),
+      }))
+    );
+    setAddExtras({
+      calories: item.calories ? String(item.calories) : "",
+      allergens: (item.allergens || []).join(", "),
+      ingredients: (item.ingredients || []).join(", "),
+    });
     setActiveTab("add");
     showToast("Dish copied into the Add form. Submit for Admin approval.", "info");
   };
@@ -414,12 +495,31 @@ export default function VendorDashboardPage() {
     return list.filter((o) => o.status === orderFilter);
   }, [ordersData, orderFilter]);
 
+  const pendingReviewCount = useMemo(
+    () =>
+      (menuData?.items || []).reduce(
+        (sum, item) => sum + (item.reviews || []).filter((r) => !r.vendorReply).length,
+        0
+      ),
+    [menuData]
+  );
+
+  const allReviews = useMemo(() => {
+    const rows: { itemId: string; itemName: string; review: MenuItemReview }[] = [];
+    for (const item of menuData?.items || []) {
+      for (const review of item.reviews || []) {
+        rows.push({ itemId: item.id, itemName: item.itemName, review });
+      }
+    }
+    return rows.sort((a, b) => b.review.createdAt.localeCompare(a.review.createdAt));
+  }, [menuData]);
+
   const exportCsv = () => {
     if (!ordersData || ordersData.orders.length === 0) {
       showToast("No orders to export yet.", "info");
       return;
     }
-    const rows = [
+    downloadCsv(`pizzahub-orders-${todayIso()}.csv`, [
       ["Order ID", "Status", "Customer", "Items", "Quantity", "Total (USD)", "Payment", "Delivery Date", "Address", "Created At"],
       ...ordersData.orders.map((o) => [
         o.id,
@@ -433,18 +533,130 @@ export default function VendorDashboardPage() {
         o.deliveryAddress,
         o.createdAt,
       ]),
-    ];
-    const csv = rows.map((r) => r.map(csvEscape).join(",")).join("\r\n");
-    const blob = new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `pizzahub-orders-${new Date().toISOString().slice(0, 10)}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
+    ]);
     showToast("Orders exported as CSV.", "success");
+  };
+
+  const exportMenuCsv = () => {
+    const items = menuData?.items || [];
+    if (items.length === 0) {
+      showToast("No menu items to export yet.", "info");
+      return;
+    }
+    downloadCsv(`pizzahub-menu-${todayIso()}.csv`, [
+      ["Item ID", "Name", "Category", "Price", "Status", "Rating", "Rating Count", "Vegetarian", "Spicy", "Calories", "Allergens", "Ingredients", "Option Groups", "Sold Out Dates", "Created At"],
+      ...items.map((i) => [
+        i.id,
+        i.itemName,
+        i.category,
+        i.price.toFixed(2),
+        i.status,
+        i.rating ?? 0,
+        i.ratingCount ?? 0,
+        i.isVegetarian ? "Yes" : "No",
+        i.isSpicy ? "Yes" : "No",
+        i.calories ?? "",
+        (i.allergens || []).join("; "),
+        (i.ingredients || []).join("; "),
+        (i.options || []).map((g) => `${g.name} (${g.choices.map((c) => c.label).join("/")})`).join("; "),
+        (i.soldOutDates || []).join("; "),
+        i.createdAt,
+      ]),
+    ]);
+    showToast("Menu exported as CSV.", "success");
+  };
+
+  const exportReviewsCsv = () => {
+    if (allReviews.length === 0) {
+      showToast("No customer reviews to export yet.", "info");
+      return;
+    }
+    downloadCsv(`pizzahub-reviews-${todayIso()}.csv`, [
+      ["Review ID", "Dish", "Customer", "Rating", "Comment", "Verified", "Your Reply", "Created At"],
+      ...allReviews.map(({ itemId, itemName, review }) => [
+        review.id,
+        itemName,
+        review.customerName || itemId,
+        review.rating,
+        review.comment,
+        review.verified ? "Yes" : "No",
+        review.vendorReply?.text || "",
+        review.createdAt,
+      ]),
+    ]);
+    showToast("Reviews exported as CSV.", "success");
+  };
+
+  const toggleSelectItem = (id: string) => {
+    setSelectedItemIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const runBulkAction = async (action: "activate" | "deactivate" | "delete") => {
+    if (selectedItemIds.length === 0 || bulkBusy) return;
+    setBulkBusy(true);
+    try {
+      const res = await apiFetch<{ updated?: number; skipped?: number }>("/api/menu/vendor/bulk-action", {
+        method: "POST",
+        requireAuth: true,
+        body: JSON.stringify({ ids: selectedItemIds, action }),
+      });
+      showToast(
+        `${action === "delete" ? "Deleted" : action === "activate" ? "Activated" : "Deactivated"} ${res.updated ?? selectedItemIds.length} item(s)${res.skipped ? ` · ${res.skipped} skipped` : ""}.`,
+        "success"
+      );
+      setSelectedItemIds([]);
+      await loadAll(true);
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : "Bulk action failed.", "error");
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const toggleSoldOutToday = async (item: MenuItem) => {
+    const today = todayIso();
+    const current = item.soldOutDates || [];
+    const next = current.includes(today) ? current.filter((d) => d !== today) : [...current, today];
+    setSoldOutBusyId(item.id);
+    try {
+      await apiFetch(`/api/menu/vendor/${encodeURIComponent(item.id)}`, {
+        method: "PATCH",
+        requireAuth: true,
+        body: JSON.stringify({ soldOutDates: next }),
+      });
+      showToast(
+        next.includes(today) ? `${item.itemName} marked sold out for today.` : `${item.itemName} is back on today's menu.`,
+        "success"
+      );
+      await loadAll(true);
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : "Could not update sold-out status.", "error");
+    } finally {
+      setSoldOutBusyId(null);
+    }
+  };
+
+  const submitReviewReply = async (itemId: string, reviewId: string) => {
+    const text = (replyDrafts[reviewId] || "").trim();
+    if (!text) {
+      showToast("Write a short reply first.", "info");
+      return;
+    }
+    setReplyBusyId(reviewId);
+    try {
+      await apiFetch(`/api/menu/${encodeURIComponent(itemId)}/reviews/${encodeURIComponent(reviewId)}/reply`, {
+        method: "POST",
+        requireAuth: true,
+        body: JSON.stringify({ text }),
+      });
+      showToast("Reply posted to the customer review.", "success");
+      setReplyDrafts((d) => ({ ...d, [reviewId]: "" }));
+      await loadAll(true);
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : "Could not post reply.", "error");
+    } finally {
+      setReplyBusyId(null);
+    }
   };
 
   const isPremium = (subData?.subscriptionPlan || ms?.subscriptionPlan) === "premium";
@@ -460,6 +672,8 @@ export default function VendorDashboardPage() {
         { id: "menu", label: "My Menu Items", icon: Pizza },
         { id: "add", label: "Add Menu Item", icon: PlusCircle },
         { id: "orders", label: "Customer Orders", icon: ClipboardList, badge: os?.pendingOrders },
+        { id: "reviews", label: "Reviews", icon: MessageSquare, badge: pendingReviewCount },
+        { id: "storefront", label: "Storefront", icon: Store },
         { id: "subscription", label: "Subscription", icon: Crown },
         { id: "profile", label: "Profile Settings", icon: Settings },
       ]}
@@ -513,19 +727,55 @@ export default function VendorDashboardPage() {
                 })}
               </div>
 
+              <div className="grid grid-cols-2 xl:grid-cols-4 gap-4">
+                {[
+                  { label: "Avg Order Value", val: formatCurrency(analytics?.avgOrderValue ?? 0), sub: `Last ${vendorRange} days`, icon: Receipt, tone: "text-[var(--color-primary)] bg-[var(--color-primary-soft)]" },
+                  { label: "Repeat Customers", val: `${analytics?.repeatCustomerRate ?? 0}%`, sub: `${analytics?.repeatCustomers ?? 0} of ${analytics?.uniqueCustomers ?? 0} customers`, icon: Repeat, tone: "text-[var(--color-success)] bg-[var(--color-success-bg)]" },
+                  { label: "Cancellation Rate", val: `${analytics?.cancellationRate ?? 0}%`, sub: "Customer-cancelled share", icon: Percent, tone: "text-[var(--color-danger)] bg-[var(--color-danger-bg)]" },
+                  { label: "Peak Hour", val: analytics?.peakHours?.[0]?.label || "—", sub: analytics?.peakHours?.[0] ? `${analytics.peakHours[0].orders} orders` : "No orders yet", icon: Users, tone: "text-[var(--color-info)] bg-[var(--color-info-bg)]" },
+                ].map((c) => {
+                  const Icon = c.icon;
+                  return (
+                    <Card key={c.label} className="p-5">
+                      <div className="flex items-center justify-between">
+                        <p className="text-xs text-[var(--color-ink-muted)]">{c.label}</p>
+                        <span className={cn("w-8 h-8 rounded-xl flex items-center justify-center", c.tone)}>
+                          <Icon className="w-4 h-4" />
+                        </span>
+                      </div>
+                      <p className="mt-2 font-mono-tabular text-xl sm:text-2xl font-bold truncate">{c.val}</p>
+                      <p className="text-[11px] text-[var(--color-ink-muted)] mt-1 truncate">{c.sub}</p>
+                    </Card>
+                  );
+                })}
+              </div>
+
               <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
                 <Card className="xl:col-span-8 p-6">
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
                     <div>
-                      <h2 className="font-display text-lg font-semibold">Last 7 Days</h2>
+                      <h2 className="font-display text-lg font-semibold">Last {vendorRange} Days</h2>
                       <p className="text-xs text-[var(--color-ink-muted)]">Orders received and accepted revenue</p>
                     </div>
-                    <div className="flex items-center gap-3 text-xs">
-                      <span className="inline-flex items-center gap-1.5">
+                    <div className="flex items-center gap-3">
+                      <div className="inline-flex rounded-full border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-0.5" role="group" aria-label="Analytics date range">
+                        {([7, 30, 90] as const).map((r) => (
+                          <button
+                            key={r}
+                            type="button"
+                            aria-pressed={vendorRange === r}
+                            onClick={() => setVendorRange(r)}
+                            className={cn(
+                              "px-2.5 py-1 rounded-full text-[11px] font-semibold transition-colors cursor-pointer",
+                              vendorRange === r ? "gradient-primary text-white" : "text-[var(--color-ink-muted)] hover:text-[var(--color-ink)]"
+                            )}
+                          >
+                            {r}d
+                          </button>
+                        ))}
+                      </div>
+                      <span className="hidden md:inline-flex items-center gap-1.5 text-xs">
                         <Wallet className="w-3.5 h-3.5 text-[var(--color-success)]" /> COD Collected {formatCurrency(analytics?.codCollected ?? 0)}
-                      </span>
-                      <span className="hidden sm:inline-flex items-center gap-1.5 text-[var(--color-ink-muted)]">
-                        Pending {formatCurrency(analytics?.codPending ?? 0)}
                       </span>
                     </div>
                   </div>
@@ -597,6 +847,25 @@ export default function VendorDashboardPage() {
                   </ResponsiveContainer>
                 </div>
               </Card>
+              <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
+                <Card className="xl:col-span-12 p-6">
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                    <h2 className="font-display text-lg font-semibold">Peak Ordering Hours</h2>
+                    <p className="text-xs text-[var(--color-ink-muted)]">Order volume by hour of day (Asia/Dhaka) · last {vendorRange} days</p>
+                  </div>
+                  <div className="h-60">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={analytics?.hourly?.length ? analytics.hourly : Array.from({ length: 24 }, (_, h) => ({ hour: h, label: `${String(h).padStart(2, "0")}:00`, orders: 0 }))}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" vertical={false} />
+                        <XAxis dataKey="label" stroke="#78716C" fontSize={10} interval={2} tickLine={false} axisLine={false} />
+                        <YAxis allowDecimals={false} stroke="#78716C" fontSize={12} tickLine={false} axisLine={false} />
+                        <Tooltip contentStyle={tooltipStyle} />
+                        <Bar dataKey="orders" name="Orders" fill="#C83222" radius={[6, 6, 0, 0]} isAnimationActive={false} />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                </Card>
+              </div>
             </>
           )}
         </div>
@@ -613,10 +882,44 @@ export default function VendorDashboardPage() {
                   : `Free plan · ${ms?.activeItems ?? 0} of 3 active dishes used.`}
               </p>
             </div>
-            <Button size="sm" onClick={() => setActiveTab("add")}>
-              <PlusCircle className="w-3.5 h-3.5" /> Add New Dish
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="outline" size="sm" onClick={exportMenuCsv}>
+                <Download className="w-3.5 h-3.5" /> Export Menu CSV
+              </Button>
+              <Button size="sm" onClick={() => setActiveTab("add")}>
+                <PlusCircle className="w-3.5 h-3.5" /> Add New Dish
+              </Button>
+            </div>
           </div>
+
+          {(menuData?.items.length || 0) > 0 && (
+            <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-3.5 py-2.5">
+              <label className="inline-flex items-center gap-2 text-xs font-semibold cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  className="accent-[var(--color-primary)] w-4 h-4"
+                  checked={selectedItemIds.length > 0 && selectedItemIds.length === (menuData?.items.length || 0)}
+                  onChange={(e) =>
+                    setSelectedItemIds(e.target.checked ? (menuData?.items || []).map((i) => i.id) : [])
+                  }
+                />
+                {selectedItemIds.length > 0 ? `${selectedItemIds.length} selected` : "Select all"}
+              </label>
+              {selectedItemIds.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 ml-auto">
+                  <Button variant="success" size="sm" loading={bulkBusy} onClick={() => runBulkAction("activate")}>
+                    <Power className="w-3.5 h-3.5" /> Activate
+                  </Button>
+                  <Button variant="outline" size="sm" loading={bulkBusy} onClick={() => runBulkAction("deactivate")}>
+                    <Power className="w-3.5 h-3.5" /> Deactivate
+                  </Button>
+                  <Button variant="danger" size="sm" loading={bulkBusy} onClick={() => runBulkAction("delete")}>
+                    <Trash2 className="w-3.5 h-3.5" /> Delete
+                  </Button>
+                </div>
+              )}
+            </div>
+          )}
 
           {loading ? (
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
@@ -633,8 +936,11 @@ export default function VendorDashboardPage() {
             />
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
-              {menuData.items.map((item) => (
-                <Card key={item.id} className="overflow-hidden flex flex-col">
+              {menuData.items.map((item) => {
+                const soldOutToday = (item.soldOutDates || []).includes(todayIso());
+                const checked = selectedItemIds.includes(item.id);
+                return (
+                <Card key={item.id} className={cn("overflow-hidden flex flex-col transition-shadow", checked && "ring-2 ring-[var(--color-primary)]")}>
                   <div className="relative h-36 bg-[var(--color-surface-subtle)]">
                     {item.images?.[0] ? (
                       <img src={item.images[0]} alt={item.itemName} className="w-full h-full object-cover" />
@@ -643,11 +949,23 @@ export default function VendorDashboardPage() {
                         <ImageIcon className="w-7 h-7" />
                       </div>
                     )}
-                    <div className="absolute top-2.5 left-2.5">
+                    <label className="absolute top-2.5 left-2.5 inline-flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleSelectItem(item.id)}
+                        aria-label={`Select ${item.itemName}`}
+                        className="accent-[var(--color-primary)] w-4 h-4 rounded bg-white/90"
+                      />
                       <StatusBadge status={item.status} />
-                    </div>
-                    <div className="absolute top-2.5 right-2.5">
+                    </label>
+                    <div className="absolute top-2.5 right-2.5 flex flex-col items-end gap-1.5">
                       <FavoritelessPrice price={item.price} />
+                      {soldOutToday && (
+                        <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold bg-[var(--color-danger)] text-white shadow">
+                          <CalendarX className="w-3 h-3" /> Sold out today
+                        </span>
+                      )}
                     </div>
                   </div>
                   <div className="p-4 space-y-2 flex-1 flex flex-col">
@@ -671,6 +989,16 @@ export default function VendorDashboardPage() {
                       {item.isSpicy && (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--color-danger-bg)] text-[var(--color-danger)]">
                           <Flame className="w-3 h-3" /> Spicy
+                        </span>
+                      )}
+                      {(item.options?.length || 0) > 0 && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--color-primary-soft)] text-[var(--color-primary)]">
+                          {(item.options || []).length} option group{(item.options || []).length === 1 ? "" : "s"}
+                        </span>
+                      )}
+                      {(item.reviews?.length || 0) > 0 && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--color-surface-muted)] text-[var(--color-ink-secondary)]">
+                          <MessageSquare className="w-3 h-3" /> {item.reviews!.length}
                         </span>
                       )}
                     </div>
@@ -697,6 +1025,16 @@ export default function VendorDashboardPage() {
                       <Button variant="outline" size="sm" onClick={() => openEdit(item)}>
                         <Pencil className="w-3.5 h-3.5" /> Edit
                       </Button>
+                      {item.status === "approved" && (
+                        <Button
+                          variant={soldOutToday ? "success" : "outline"}
+                          size="sm"
+                          loading={soldOutBusyId === item.id}
+                          onClick={() => toggleSoldOutToday(item)}
+                        >
+                          <CalendarX className="w-3.5 h-3.5" /> {soldOutToday ? "Back Today" : "Sold Out Today"}
+                        </Button>
+                      )}
                       <Button variant="ghost" size="sm" onClick={() => duplicateItem(item)}>
                         <Copy className="w-3.5 h-3.5" /> Copy
                       </Button>
@@ -706,7 +1044,8 @@ export default function VendorDashboardPage() {
                     </div>
                   </div>
                 </Card>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -794,6 +1133,9 @@ export default function VendorDashboardPage() {
                 </label>
               </div>
 
+              <MenuOptionsEditor groups={addOptions} onChange={setAddOptions} />
+              <DishExtrasFields value={addExtras} onChange={setAddExtras} />
+
               <Button type="submit" loading={creating} disabled={uploading || images.length === 0} className="w-full">
                 Submit for Admin Approval
               </Button>
@@ -808,7 +1150,7 @@ export default function VendorDashboardPage() {
             <div>
               <h1 className="font-display text-2xl sm:text-3xl font-bold">Customer Orders</h1>
               <p className="text-xs text-[var(--color-ink-muted)] mt-1">
-                Accept or reject pending requests. Pending orders auto-refresh every 20 seconds.
+                Accept or reject pending requests. Pending orders auto-refresh every 25 seconds with a sound alert for new orders.
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -912,6 +1254,96 @@ export default function VendorDashboardPage() {
               ))}
             </div>
           )}
+        </div>
+      )}
+
+      {activeTab === "reviews" && (
+        <div className="space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h1 className="font-display text-2xl sm:text-3xl font-bold">Customer Reviews</h1>
+              <p className="text-xs text-[var(--color-ink-muted)] mt-1">
+                Reply to reviews on your dishes. One public reply per review builds trust with future customers.
+              </p>
+            </div>
+            <Button variant="outline" size="sm" onClick={exportReviewsCsv}>
+              <Download className="w-3.5 h-3.5" /> Export Reviews CSV
+            </Button>
+          </div>
+
+          {loading ? (
+            <div className="space-y-3">
+              {Array.from({ length: 3 }).map((_, i) => <Skeleton key={i} className="h-36 rounded-2xl" />)}
+            </div>
+          ) : allReviews.length === 0 ? (
+            <EmptyState
+              icon={<MessageSquare className="w-5 h-5" />}
+              title="No reviews yet"
+              description="When customers rate your approved dishes, their reviews will show up here for you to reply."
+            />
+          ) : (
+            <div className="space-y-3">
+              {allReviews.map(({ itemId, itemName, review }) => (
+                <Card key={review.id} className="p-4 sm:p-5 space-y-3">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <p className="font-semibold text-sm">
+                        {itemName} <span className="text-[var(--color-ink-muted)] font-normal">· by {review.customerName || "Customer"}</span>
+                      </p>
+                      <div className="flex items-center gap-2 mt-1">
+                        <RatingStars value={review.rating} count={0} size="xs" />
+                        {review.verified && (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-[var(--color-success-bg)] text-[var(--color-success)]">
+                            <Check className="w-3 h-3" /> Verified order
+                          </span>
+                        )}
+                        <span className="text-[11px] text-[var(--color-ink-muted)] font-mono-tabular">{formatDateTime(review.createdAt)}</span>
+                      </div>
+                    </div>
+                  </div>
+                  <p className="text-sm text-[var(--color-ink-secondary)] leading-relaxed">{review.comment}</p>
+                  {review.vendorReply ? (
+                    <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3">
+                      <p className="text-[11px] font-bold uppercase tracking-wide text-[var(--color-primary)] mb-1">Your reply · {formatDateTime(review.vendorReply.createdAt)}</p>
+                      <p className="text-sm text-[var(--color-ink-secondary)]">{review.vendorReply.text}</p>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      <FormField id={`reply-${review.id}`} label="Reply to this review" hint="Max 500 characters.">
+                        <Textarea
+                          id={`reply-${review.id}`}
+                          rows={2}
+                          maxLength={500}
+                          value={replyDrafts[review.id] || ""}
+                          onChange={(e) => setReplyDrafts((d) => ({ ...d, [review.id]: e.target.value }))}
+                          placeholder="Thanks for the feedback! Hope to bake for you again soon."
+                        />
+                      </FormField>
+                      <Button
+                        size="sm"
+                        loading={replyBusyId === review.id}
+                        onClick={() => submitReviewReply(itemId, review.id)}
+                      >
+                        <MessageSquare className="w-3.5 h-3.5" /> Post Reply
+                      </Button>
+                    </div>
+                  )}
+                </Card>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {activeTab === "storefront" && (
+        <div className="space-y-6">
+          <div>
+            <h1 className="font-display text-2xl sm:text-3xl font-bold">Storefront</h1>
+            <p className="text-xs text-[var(--color-ink-muted)] mt-1">
+              Tell your brand story, set opening hours, add delivery zones and publish promo codes customers can apply at checkout.
+            </p>
+          </div>
+          <VendorStorefrontPanel />
         </div>
       )}
 
@@ -1056,6 +1488,11 @@ export default function VendorDashboardPage() {
                 <Flame className="w-3.5 h-3.5 text-[var(--color-danger)]" /> Spicy
               </label>
             </div>
+            <div className="rounded-xl border border-[var(--color-warning-border)] bg-[var(--color-warning-bg)] px-3.5 py-2.5 text-xs text-[var(--color-warning)]">
+              Changing option groups, nutrition, allergens or ingredients also requires Admin re-approval. Sold-out dates do not.
+            </div>
+            <MenuOptionsEditor groups={editOptions} onChange={setEditOptions} />
+            <DishExtrasFields value={editExtras} onChange={setEditExtras} />
             <div className="flex justify-end gap-2 pt-1">
               <Button type="button" variant="outline" size="sm" disabled={editBusy} onClick={() => setEditTarget(null)}>Cancel</Button>
               <Button type="submit" size="sm" loading={editBusy}><Check className="w-3.5 h-3.5" /> Save Changes</Button>

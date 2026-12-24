@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "motion/react";
@@ -17,14 +17,22 @@ import {
   ShieldCheck,
   ChefHat,
   ArrowRight,
+  Tag,
+  Coins,
+  Gift,
+  Share2,
+  Users,
+  Check,
 } from "lucide-react";
 import { useSession } from "@/lib/auth/auth-client";
 import { apiFetch, ApiError } from "@/lib/api/client";
 import { formatCurrency } from "@/lib/format";
 import { useCart } from "@/providers/CartProvider";
 import { useToast } from "@/providers/AppProviders";
-import type { AddressEntry, AppUser } from "@/types";
-import { Button, Card, EmptyState, FormField, Input, Textarea } from "@/components/ui/primitives";
+import { fireConfetti } from "@/components/ui/Confetti";
+import { playSound } from "@/lib/sound";
+import type { AddressEntry, AppUser, MenuItem } from "@/types";
+import { Button, Card, EmptyState, FormField, Input, Select, Textarea } from "@/components/ui/primitives";
 import { cn } from "@/lib/cn";
 
 const STEPS = [
@@ -33,8 +41,43 @@ const STEPS = [
   { n: 3, label: "Confirm COD", icon: ShieldCheck },
 ];
 
+const SLOTS = ["ASAP (next available)", "Lunch 12:00–14:00", "Afternoon 14:00–17:00", "Dinner 18:00–21:00", "Late 21:00–23:00"];
+
+interface GroupLine {
+  itemId: string;
+  quantity: number;
+  choiceIds: string[];
+}
+
+function encodeGroup(lines: GroupLine[]): string {
+  try {
+    const json = JSON.stringify(lines);
+    return btoa(unescape(encodeURIComponent(json))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  } catch {
+    return "";
+  }
+}
+
+function decodeGroup(raw: string): GroupLine[] {
+  try {
+    const padded = raw.replace(/-/g, "+").replace(/_/g, "/");
+    const json = decodeURIComponent(escape(atob(padded)));
+    const parsed = JSON.parse(json);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((x) => x && typeof x.itemId === "string")
+      .map((x) => ({
+        itemId: String(x.itemId),
+        quantity: Math.max(1, Math.min(20, Number(x.quantity) || 1)),
+        choiceIds: Array.isArray(x.choiceIds) ? x.choiceIds.map(String) : [],
+      }));
+  } catch {
+    return [];
+  }
+}
+
 export default function CartPage() {
-  const { items, totalQuantity, subtotal, updateQuantity, removeItem, clearCart } = useCart();
+  const { items, totalQuantity, subtotal, addItem, updateQuantity, removeItem, clearCart } = useCart();
   const { data: session } = useSession();
   const user = session?.user as unknown as AppUser | undefined;
   const router = useRouter();
@@ -43,14 +86,26 @@ export default function CartPage() {
   const [deliveryDate, setDeliveryDate] = useState(() =>
     new Date(Date.now() + 86400000).toISOString().slice(0, 10)
   );
+  const [deliverySlot, setDeliverySlot] = useState("");
   const [deliveryAddress, setDeliveryAddress] = useState("");
   const [message, setMessage] = useState("");
+  const [offerCode, setOfferCode] = useState("");
+  const [redeemPoints, setRedeemPoints] = useState(0);
+  const [giftOpen, setGiftOpen] = useState(false);
+  const [giftName, setGiftName] = useState("");
+  const [giftPhone, setGiftPhone] = useState("");
+  const [giftNote, setGiftNote] = useState("");
+  const [hidePrices, setHidePrices] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [addresses, setAddresses] = useState<AddressEntry[]>([]);
   const [selectedAddressId, setSelectedAddressId] = useState<string | null>(null);
+  const [points, setPoints] = useState(0);
+  const [groupBusy, setGroupBusy] = useState(false);
+  const [groupLinkCopied, setGroupLinkCopied] = useState(false);
 
   const vendorCount = new Set(items.map((i) => i.vendorId)).size;
 
+  // Load profile (addresses + Slice Points)
   useEffect(() => {
     if (!user) return;
     let cancelled = false;
@@ -59,6 +114,7 @@ export default function CartPage() {
         if (cancelled) return;
         const list = res.user.addresses || [];
         setAddresses(list);
+        setPoints(Number(res.user.loyaltyPoints || 0));
         const def = list.find((a) => a.isDefault) || list[0];
         if (def) {
           setSelectedAddressId(def.id);
@@ -70,6 +126,74 @@ export default function CartPage() {
       cancelled = true;
     };
   }, [user]);
+
+  // Import a shared group / Pizza Party cart from ?group=
+  useEffect(() => {
+    const sp = new URLSearchParams(window.location.search);
+    const raw = sp.get("group");
+    if (!raw) return;
+    sp.delete("group");
+    const clean = `${window.location.pathname}${sp.toString() ? `?${sp.toString()}` : ""}`;
+    window.history.replaceState({}, "", clean);
+    const lines = decodeGroup(raw);
+    if (lines.length === 0) return;
+    setGroupBusy(true);
+    const ids = Array.from(new Set(lines.map((l) => l.itemId))).join(",");
+    apiFetch<{ items: MenuItem[] }>(`/api/menu?ids=${encodeURIComponent(ids)}&limit=25`)
+      .then((res) => {
+        const map = new Map(res.items.map((i) => [i.id, i]));
+        let added = 0;
+        for (const line of lines) {
+          const item = map.get(line.itemId);
+          if (!item) continue;
+          const choiceSet = new Set(line.choiceIds);
+          const opts = (item.options || []).flatMap((g) =>
+            g.choices
+              .filter((c) => choiceSet.has(c.id))
+              .map((c) => ({
+                groupId: g.id,
+                groupName: g.name,
+                choiceId: c.id,
+                choiceLabel: c.label,
+                priceDelta: Number(c.priceDelta) || 0,
+              }))
+          );
+          addItem(item, line.quantity, opts);
+          added += line.quantity;
+        }
+        if (added > 0) showToast(`Added ${added} shared item${added === 1 ? "" : "s"} to your group cart.`, "success");
+        else showToast("Shared cart items are no longer available.", "error");
+      })
+      .catch(() => showToast("Could not load the shared group cart.", "error"))
+      .finally(() => setGroupBusy(false));
+  }, [addItem, showToast]);
+
+  const maxRedeemable = Math.min(points, Math.floor(subtotal * 50)); // up to 50% of items subtotal, in points
+  const usablePoints = Math.min(redeemPoints, maxRedeemable - (maxRedeemable % 100));
+  const pointsDiscount = Number((usablePoints * 0.01).toFixed(2));
+  const estimatedTotal = Number(Math.max(0, subtotal - pointsDiscount).toFixed(2));
+
+  const copyGroupLink = async () => {
+    if (items.length === 0) return;
+    const lines: GroupLine[] = items.map((i) => ({
+      itemId: i.itemId,
+      quantity: i.quantity,
+      choiceIds: (i.selectedOptions || []).map((o) => o.choiceId),
+    }));
+    const url = `${window.location.origin}/cart?group=${encodeGroup(lines)}`;
+    try {
+      if (typeof navigator.share === "function") {
+        await navigator.share({ title: "PizzaHub Pizza Party Cart", text: "Join my PizzaHub group cart!", url });
+      } else {
+        await navigator.clipboard.writeText(url);
+        setGroupLinkCopied(true);
+        window.setTimeout(() => setGroupLinkCopied(false), 2200);
+        showToast("Group cart link copied — share it with friends!", "success");
+      }
+    } catch {
+      // share cancelled
+    }
+  };
 
   const handleCheckout = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -93,13 +217,28 @@ export default function CartPage() {
         method: "POST",
         requireAuth: true,
         body: JSON.stringify({
-          items: items.map((i) => ({ itemId: i.itemId, quantity: i.quantity })),
+          items: items.map((i) => ({
+            itemId: i.itemId,
+            quantity: i.quantity,
+            optionChoiceIds: (i.selectedOptions || []).map((o) => o.choiceId),
+          })),
           deliveryDate,
+          deliverySlot: deliverySlot.trim(),
           deliveryAddress: deliveryAddress.trim(),
           message: message.trim(),
+          offerCode: offerCode.trim(),
+          redeemPoints: usablePoints,
+          gift: {
+            recipientName: giftName.trim(),
+            recipientPhone: giftPhone.trim(),
+            note: giftNote.trim(),
+            hidePrices,
+          },
         }),
       });
       clearCart();
+      fireConfetti();
+      playSound("success");
       showToast("Cash on Delivery order placed! Track it in My Orders.", "success");
       router.push("/dashboard/customer");
     } catch (err) {
@@ -145,9 +284,14 @@ export default function CartPage() {
             {vendorCount} {vendorCount === 1 ? "kitchen" : "kitchens"} · Cash on Delivery · No card needed
           </p>
         </div>
-        <Button variant="ghost" size="sm" onClick={clearCart} className="self-start sm:self-auto text-[var(--color-danger)]">
-          <Trash2 className="w-3.5 h-3.5" /> Clear Cart
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" size="sm" onClick={copyGroupLink} disabled={groupBusy}>
+            {groupLinkCopied ? <><Check className="w-3.5 h-3.5" /> Link Copied</> : <><Share2 className="w-3.5 h-3.5" /> Share Group Cart</>}
+          </Button>
+          <Button variant="ghost" size="sm" onClick={clearCart} className="text-[var(--color-danger)]">
+            <Trash2 className="w-3.5 h-3.5" /> Clear Cart
+          </Button>
+        </div>
       </div>
 
       {/* Steps indicator */}
@@ -184,7 +328,7 @@ export default function CartPage() {
           <AnimatePresence initial={false}>
             {items.map((item) => (
               <motion.div
-                key={item.itemId}
+                key={item.lineId}
                 layout
                 initial={{ opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
@@ -204,6 +348,16 @@ export default function CartPage() {
                       {item.itemName}
                     </Link>
                     <p className="text-xs text-[var(--color-ink-muted)]">{item.vendorName}</p>
+                    {item.selectedOptions && item.selectedOptions.length > 0 && (
+                      <div className="flex flex-wrap gap-1 mt-1">
+                        {item.selectedOptions.map((o) => (
+                          <span key={o.choiceId} className="text-[10px] px-1.5 py-0.5 rounded-full bg-[var(--color-primary-soft)] text-[var(--color-primary)] font-medium">
+                            {o.groupName}: {o.choiceLabel}
+                            {o.priceDelta ? ` (+${formatCurrency(o.priceDelta)})` : ""}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                     <p className="text-xs font-mono-tabular text-[var(--color-ink-muted)] mt-0.5">
                       {formatCurrency(item.unitPrice)} each
                     </p>
@@ -213,7 +367,7 @@ export default function CartPage() {
                       type="button"
                       aria-label={`Decrease ${item.itemName}`}
                       disabled={item.quantity <= 1}
-                      onClick={() => updateQuantity(item.itemId, item.quantity - 1)}
+                      onClick={() => updateQuantity(item.lineId, item.quantity - 1)}
                       className="w-7 h-7 rounded-lg bg-[var(--color-surface)] border border-[var(--color-border)] flex items-center justify-center disabled:opacity-40 hover:border-[var(--color-primary)] transition-colors cursor-pointer"
                     >
                       <Minus className="w-3 h-3" />
@@ -223,7 +377,7 @@ export default function CartPage() {
                       type="button"
                       aria-label={`Increase ${item.itemName}`}
                       disabled={item.quantity >= 20}
-                      onClick={() => updateQuantity(item.itemId, item.quantity + 1)}
+                      onClick={() => updateQuantity(item.lineId, item.quantity + 1)}
                       className="w-7 h-7 rounded-lg bg-[var(--color-surface)] border border-[var(--color-border)] flex items-center justify-center disabled:opacity-40 hover:border-[var(--color-primary)] transition-colors cursor-pointer"
                     >
                       <Plus className="w-3 h-3" />
@@ -237,7 +391,7 @@ export default function CartPage() {
                   <button
                     type="button"
                     aria-label={`Remove ${item.itemName}`}
-                    onClick={() => removeItem(item.itemId)}
+                    onClick={() => removeItem(item.lineId)}
                     className="p-2 rounded-lg text-[var(--color-ink-muted)] hover:text-[var(--color-danger)] hover:bg-[var(--color-danger-bg)] transition-colors cursor-pointer"
                   >
                     <Trash2 className="w-4 h-4" />
@@ -247,9 +401,9 @@ export default function CartPage() {
             ))}
           </AnimatePresence>
 
-          <Card className="p-4 flex items-center gap-3 text-xs text-[var(--color-ink-muted)] border-dashed">
-            <Truck className="w-4 h-4 text-[var(--color-primary)] shrink-0" />
-            <span>Hungry for more? <Link href="/browse-menu" className="font-semibold text-[var(--color-primary)] hover:underline">Keep browsing approved dishes</Link> — your cart is saved on this device.</span>
+          <Card className="p-4 flex items-start gap-3 text-xs text-[var(--color-ink-muted)] border-dashed">
+            <Users className="w-4 h-4 text-[var(--color-primary)] shrink-0 mt-0.5" />
+            <span>Planning a Pizza Party? <button type="button" onClick={copyGroupLink} className="font-semibold text-[var(--color-primary)] hover:underline cursor-pointer">Share this cart link</button> and friends can load the same dishes into their own cart.</span>
           </Card>
         </div>
 
@@ -266,14 +420,23 @@ export default function CartPage() {
               <span className="text-[var(--color-ink-muted)]">Items ({totalQuantity})</span>
               <span className="font-mono-tabular">{formatCurrency(subtotal)}</span>
             </div>
+            {pointsDiscount > 0 && (
+              <div className="flex justify-between text-[var(--color-success)]">
+                <span className="inline-flex items-center gap-1"><Coins className="w-3.5 h-3.5" /> Slice Points ({usablePoints})</span>
+                <span className="font-mono-tabular">−{formatCurrency(pointsDiscount)}</span>
+              </div>
+            )}
+            {offerCode.trim() && (
+              <p className="text-[11px] text-[var(--color-ink-muted)]">Offer code <span className="font-mono font-semibold">{offerCode.trim().toUpperCase()}</span> is applied per kitchen at checkout.</p>
+            )}
             <div className="flex justify-between">
               <span className="text-[var(--color-ink-muted)]">Delivery</span>
               <span className="text-[var(--color-success)] font-semibold">Pay on delivery</span>
             </div>
             <div className="flex justify-between items-center pt-2.5 border-t border-[var(--color-border)]">
-              <span className="font-semibold">Total (Cash on Delivery)</span>
+              <span className="font-semibold">Estimated Total (COD)</span>
               <span className="font-mono-tabular text-2xl font-bold text-[var(--color-primary)]">
-                {formatCurrency(subtotal)}
+                {formatCurrency(estimatedTotal)}
               </span>
             </div>
           </div>
@@ -331,20 +494,28 @@ export default function CartPage() {
               </div>
             )}
 
-            <FormField id="cart-date" label="Delivery Date" required>
-              <div className="relative">
-                <Calendar className="w-4 h-4 text-[var(--color-ink-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <Input
-                  id="cart-date"
-                  type="date"
-                  required
-                  min={new Date().toISOString().slice(0, 10)}
-                  value={deliveryDate}
-                  onChange={(e) => setDeliveryDate(e.target.value)}
-                  className="pl-10"
-                />
-              </div>
-            </FormField>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <FormField id="cart-date" label="Delivery Date" required>
+                <div className="relative">
+                  <Calendar className="w-4 h-4 text-[var(--color-ink-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <Input
+                    id="cart-date"
+                    type="date"
+                    required
+                    min={new Date().toISOString().slice(0, 10)}
+                    value={deliveryDate}
+                    onChange={(e) => setDeliveryDate(e.target.value)}
+                    className="pl-10"
+                  />
+                </div>
+              </FormField>
+              <FormField id="cart-slot" label="Time Slot">
+                <Select id="cart-slot" value={deliverySlot} onChange={(e) => setDeliverySlot(e.target.value)}>
+                  <option value="">Any time</option>
+                  {SLOTS.map((s) => <option key={s} value={s}>{s}</option>)}
+                </Select>
+              </FormField>
+            </div>
             <FormField id="cart-addr" label="Delivery Address" required>
               <div className="relative">
                 <MapPin className="w-4 h-4 text-[var(--color-ink-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -375,9 +546,83 @@ export default function CartPage() {
                 />
               </div>
             </FormField>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <FormField id="cart-offer" label="Offer Code">
+                <div className="relative">
+                  <Tag className="w-4 h-4 text-[var(--color-ink-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <Input
+                    id="cart-offer"
+                    value={offerCode}
+                    onChange={(e) => setOfferCode(e.target.value.toUpperCase())}
+                    placeholder="Vendor promo code"
+                    className="pl-10 font-mono uppercase"
+                  />
+                </div>
+              </FormField>
+              {points > 0 ? (
+                <FormField id="cart-points" label={`Slice Points (${points} available)`}>
+                  <div className="relative">
+                    <Coins className="w-4 h-4 text-[var(--color-ink-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <Input
+                      id="cart-points"
+                      type="number"
+                      min={0}
+                      step={100}
+                      max={maxRedeemable - (maxRedeemable % 100)}
+                      value={redeemPoints || ""}
+                      onChange={(e) =>
+                        setRedeemPoints(
+                          Math.max(0, Math.min(Number(e.target.value) || 0, maxRedeemable - (maxRedeemable % 100)))
+                        )
+                      }
+                      placeholder="0 (100 pts = $1)"
+                      className="pl-10"
+                    />
+                  </div>
+                </FormField>
+              ) : (
+                <div className="rounded-xl border border-dashed border-[var(--color-border-strong)] p-3 text-[11px] text-[var(--color-ink-muted)] flex items-center gap-2">
+                  <Coins className="w-4 h-4 text-[var(--color-primary)] shrink-0" /> Earn Slice Points when your orders are accepted.
+                </div>
+              )}
+            </div>
+
+            {/* Gift */}
+            <div className="rounded-2xl border border-[var(--color-border)] p-3.5">
+              <button
+                type="button"
+                onClick={() => setGiftOpen((v) => !v)}
+                aria-expanded={giftOpen}
+                className="w-full flex items-center justify-between gap-2 text-xs font-semibold cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-1.5"><Gift className="w-3.5 h-3.5 text-[var(--color-primary)]" /> Send as a gift</span>
+                <span className="text-[11px] text-[var(--color-ink-muted)] font-normal">{giftOpen ? "Hide" : "Add gift details"}</span>
+              </button>
+              {giftOpen && (
+                <div className="pt-3 space-y-3 animate-fade-up">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <FormField id="cart-gift-name" label="Recipient name">
+                      <Input id="cart-gift-name" value={giftName} onChange={(e) => setGiftName(e.target.value)} placeholder="Who is this for?" />
+                    </FormField>
+                    <FormField id="cart-gift-phone" label="Recipient phone">
+                      <Input id="cart-gift-phone" value={giftPhone} onChange={(e) => setGiftPhone(e.target.value)} placeholder="Phone number" />
+                    </FormField>
+                  </div>
+                  <FormField id="cart-gift-note" label="Gift note">
+                    <Input id="cart-gift-note" value={giftNote} onChange={(e) => setGiftNote(e.target.value)} placeholder="Happy birthday! Enjoy the pizza 🎉" />
+                  </FormField>
+                  <label className="inline-flex items-center gap-2 text-xs font-medium cursor-pointer">
+                    <input type="checkbox" checked={hidePrices} onChange={(e) => setHidePrices(e.target.checked)} className="accent-[var(--color-primary)] w-4 h-4" />
+                    Hide prices on the gift receipt
+                  </label>
+                </div>
+              )}
+            </div>
+
             <Button type="submit" size="lg" loading={submitting} className="w-full">
               {user ? (
-                <>Place Order · {formatCurrency(subtotal)} <ArrowRight className="w-4 h-4" /></>
+                <>Place Order · {formatCurrency(estimatedTotal)} <ArrowRight className="w-4 h-4" /></>
               ) : (
                 "Sign In to Place Order"
               )}

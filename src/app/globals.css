@@ -302,6 +302,24 @@
   100% { opacity: 1; transform: scale(1) translateY(0); }
 }
 
+/* Theme toggle circular reveal using the View Transitions API */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+::view-transition-old(root) {
+  z-index: 1;
+}
+::view-transition-new(root) {
+  z-index: 2;
+  animation: ph-theme-reveal 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes ph-theme-reveal {
+  from { clip-path: circle(0% at 50% 0%); }
+  to { clip-path: circle(150% at 50% 0%); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
@@ -310,6 +328,9 @@
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+  ::view-transition-old(root), ::view-transition-new(root) {
+    animation: none !important;
   }
 }
 
@@ -325,5 +346,8 @@
     inset: 0 auto auto 0;
     width: 100%;
     padding: 24px;
+  }
+  .print\:hidden {
+    display: none !important;
   }
 }

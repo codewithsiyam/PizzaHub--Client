@@ -1,7 +1,8 @@
 "use client";
 
-import React, { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
+import Link from "next/link";
 import { motion } from "motion/react";
 import {
   Search,
@@ -15,13 +16,48 @@ import {
   Flame,
   Star,
   Pizza,
+  Mic,
+  MicOff,
+  Wand2,
+  History,
+  ArrowRight,
 } from "lucide-react";
 import { apiFetch } from "@/lib/api/client";
 import { PIZZA_CATEGORIES, type MenuItem } from "@/types";
 import { MenuItemCard } from "@/components/menu/MenuItemCard";
 import { useFavorites } from "@/providers/FavoritesProvider";
-import { Button, EmptyState, ErrorState, Input, Select, Skeleton } from "@/components/ui/primitives";
+import { useToast } from "@/providers/AppProviders";
+import { getRecentlyViewed, type RecentlyViewedEntry } from "@/lib/recentlyViewed";
+import { formatCurrency } from "@/lib/format";
+import { Button, Dialog, EmptyState, ErrorState, Input, Select, Skeleton } from "@/components/ui/primitives";
 import { cn } from "@/lib/cn";
+
+interface SpeechRecognitionEventLike {
+  results: ArrayLike<{ 0: { transcript: string } }>;
+}
+interface SpeechRecognitionLike {
+  lang: string;
+  interimResults: boolean;
+  continuous: boolean;
+  start: () => void;
+  stop: () => void;
+  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
+  onerror: (() => void) | null;
+  onend: (() => void) | null;
+}
+
+type CravingMood = "cheesy" | "spicy" | "meaty" | "veggie" | "gourmet" | "light" | "sweet" | "surprise";
+
+const CRAVING_MOODS: { key: CravingMood; label: string; emoji: string; hint: string }[] = [
+  { key: "cheesy", label: "Cheesy", emoji: "🧀", hint: "Stretchy, melty comfort" },
+  { key: "spicy", label: "Spicy", emoji: "🌶️", hint: "Bring the heat" },
+  { key: "meaty", label: "Meaty", emoji: "🥩", hint: "Hearty and loaded" },
+  { key: "veggie", label: "Veggie", emoji: "🥦", hint: "Garden fresh" },
+  { key: "gourmet", label: "Gourmet", emoji: "✨", hint: "Chef-crafted slices" },
+  { key: "light", label: "Something light", emoji: "🥗", hint: "Sides and small bites" },
+  { key: "sweet", label: "Sweet treat", emoji: "🍰", hint: "Desserts and drinks" },
+  { key: "surprise", label: "Surprise me", emoji: "🎲", hint: "Top-rated wildcard" },
+];
 
 interface MenuResponse {
   items: MenuItem[];
@@ -35,8 +71,114 @@ type DietaryKey = "all" | "vegetarian" | "spicy";
 function BrowseMenuContent() {
   const sp = useSearchParams();
   const { favorites, hydrated } = useFavorites();
+  const { showToast } = useToast();
 
   const [searchQuery, setSearchQuery] = useState(sp.get("search") || "");
+  const [listening, setListening] = useState(false);
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const [quizOpen, setQuizOpen] = useState(sp.get("quiz") === "1");
+  const [mood, setMood] = useState<CravingMood>("cheesy");
+  const [budget, setBudget] = useState<"any" | "under12" | "12to20" | "over20">("any");
+  const [cravingDiet, setCravingDiet] = useState<"any" | "vegetarian" | "spicy">("any");
+  const [recent, setRecent] = useState<RecentlyViewedEntry[]>([]);
+
+  useEffect(() => {
+    setRecent(getRecentlyViewed().slice(0, 8));
+  }, []);
+
+  const startVoiceSearch = () => {
+    if (listening) {
+      recognitionRef.current?.stop();
+      setListening(false);
+      return;
+    }
+    type SpeechWindow = Window & {
+      SpeechRecognition?: new () => SpeechRecognitionLike;
+      webkitSpeechRecognition?: new () => SpeechRecognitionLike;
+    };
+    const w = window as SpeechWindow;
+    const Ctor = w.SpeechRecognition || w.webkitSpeechRecognition;
+    if (!Ctor) {
+      showToast("Voice search is not supported in this browser. Try Chrome or Edge.", "info");
+      return;
+    }
+    try {
+      const rec = new Ctor();
+      rec.lang = "en-US";
+      rec.interimResults = false;
+      rec.continuous = false;
+      rec.onresult = (event) => {
+        const transcript = event.results?.[0]?.[0]?.transcript || "";
+        if (transcript) {
+          setSearchQuery(transcript);
+          setPage(1);
+          showToast(`Searching for “${transcript}”`, "success");
+        }
+      };
+      rec.onerror = () => {
+        setListening(false);
+        showToast("Could not hear you clearly. Please try again.", "info");
+      };
+      rec.onend = () => setListening(false);
+      recognitionRef.current = rec;
+      rec.start();
+      setListening(true);
+      showToast("Listening… say a dish, cuisine or topping.", "info");
+    } catch {
+      setListening(false);
+      showToast("Voice search could not start.", "error");
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      recognitionRef.current?.stop();
+    };
+  }, []);
+
+  // Auto-start voice search when opened from the Command Palette (?voice=1)
+  const autoVoiceRef = useRef(false);
+  useEffect(() => {
+    if (autoVoiceRef.current) return;
+    if (sp.get("voice") !== "1") return;
+    autoVoiceRef.current = true;
+    const t = window.setTimeout(() => startVoiceSearch(), 450);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sp]);
+
+  const applyCravingQuiz = () => {
+    const cleared = { search: "", category: "all", location: "all", min: "", max: "", diet: "any" as DietaryKey, featured: false, favorites: false, sort: "featured" as SortKey };
+    let next = { ...cleared };
+    if (mood === "cheesy") next.search = "cheese";
+    else if (mood === "spicy") next.diet = "spicy";
+    else if (mood === "meaty") next.category = "Meat Lovers";
+    else if (mood === "veggie") { next.category = "Vegetarian Pizzas"; next.diet = "vegetarian"; }
+    else if (mood === "gourmet") next.category = "Specialty / Gourmet Pizzas";
+    else if (mood === "light") next.category = "Sides & Appetizers";
+    else if (mood === "sweet") next.category = "Beverages & Desserts";
+    else next.sort = "rating";
+    if (budget === "under12") next.max = "12";
+    else if (budget === "12to20") { next.min = "12"; next.max = "20"; }
+    else if (budget === "over20") next.min = "20";
+    if (cravingDiet === "vegetarian") next.diet = "vegetarian";
+    else if (cravingDiet === "spicy") next.diet = "spicy";
+    next.featured = false;
+
+    setSearchQuery(next.search);
+    setCategory(next.category);
+    setLocation(next.location);
+    setMinPrice(next.min);
+    setMaxPrice(next.max);
+    setDietary(next.diet);
+    setFeaturedOnly(next.featured);
+    setFavoritesOnly(next.favorites);
+    setSort(next.sort);
+    setPage(1);
+    setQuizOpen(false);
+    window.history.replaceState(null, "", "/browse-menu");
+    showToast(`Craving match applied — ${CRAVING_MOODS.find((m) => m.key === mood)?.label} picks below.`, "success");
+  };
   const [category, setCategory] = useState(sp.get("category") || "all");
   const [location, setLocation] = useState(sp.get("location") || "all");
   const [minPrice, setMinPrice] = useState(sp.get("minPrice") || "");
@@ -185,21 +327,44 @@ function BrowseMenuContent() {
                 value={searchQuery}
                 onChange={(e) => { setSearchQuery(e.target.value); setPage(1); }}
                 placeholder="Search pizzas, toppings, kitchens, neighbourhoods…"
-                className="pl-11 pr-10 h-12"
+                className="pl-11 pr-20 h-12"
                 aria-label="Search menu"
               />
+              <button
+                type="button"
+                onClick={startVoiceSearch}
+                aria-label={listening ? "Stop voice search" : "Search by voice"}
+                title={listening ? "Stop listening" : "Voice search"}
+                className={cn(
+                  "absolute right-10 top-1/2 -translate-y-1/2 w-8 h-8 rounded-lg flex items-center justify-center transition-colors cursor-pointer",
+                  listening
+                    ? "bg-[var(--color-primary)] text-white animate-pulse-soft"
+                    : "text-[var(--color-ink-muted)] hover:bg-[var(--color-surface-subtle)] hover:text-[var(--color-primary)]"
+                )}
+              >
+                {listening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+              </button>
               {searchQuery && (
                 <button
                   type="button"
                   onClick={() => { setSearchQuery(""); setPage(1); }}
                   aria-label="Clear search"
-                  className="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-[var(--color-ink-muted)] hover:bg-[var(--color-surface-subtle)] cursor-pointer"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-[var(--color-ink-muted)] hover:bg-[var(--color-surface-subtle)] cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
               )}
             </div>
             <div className="flex gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                className="h-12 px-4 shrink-0"
+                onClick={() => setQuizOpen(true)}
+                title="Not sure what to eat? Take the craving quiz"
+              >
+                <Wand2 className="w-4 h-4" /> <span className="hidden xl:inline">Craving Quiz</span>
+              </Button>
               <Select
                 value={sort}
                 onChange={(e) => { setSort(e.target.value as SortKey); setPage(1); }}
@@ -334,6 +499,35 @@ function BrowseMenuContent() {
           )}
         </div>
 
+        {/* Recently viewed */}
+        {recent.length > 0 && (
+          <section className="space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="text-xs font-semibold uppercase tracking-[0.16em] text-[var(--color-ink-muted)] inline-flex items-center gap-1.5">
+                <History className="w-3.5 h-3.5 text-[var(--color-primary)]" /> Pick up where you left off
+              </h2>
+              <Link href="/browse-menu" className="text-[11px] font-semibold text-[var(--color-primary)] hover:underline inline-flex items-center gap-1">
+                Browse all <ArrowRight className="w-3 h-3" />
+              </Link>
+            </div>
+            <div className="flex gap-3 overflow-x-auto hide-scrollbar pb-1 -mx-1 px-1">
+              {recent.map((r) => (
+                <Link
+                  key={r.id}
+                  href={`/menu/${r.id}`}
+                  className="shrink-0 w-40 rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] overflow-hidden hover:border-[var(--color-primary)] hover:-translate-y-0.5 transition-all"
+                >
+                  <img src={r.image || "/images/hero_artisan_pizza_1796964880318.webp"} alt={r.itemName} className="w-full h-20 object-cover" />
+                  <div className="p-2.5">
+                    <p className="text-xs font-semibold truncate">{r.itemName}</p>
+                    <p className="text-[11px] text-[var(--color-ink-muted)] font-mono-tabular">{formatCurrency(r.price)}</p>
+                  </div>
+                </Link>
+              ))}
+            </div>
+          </section>
+        )}
+
         {/* Results */}
         {loading ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -409,6 +603,118 @@ function BrowseMenuContent() {
           <span className="inline-flex items-center gap-1"><Star className="w-3.5 h-3.5 text-amber-500" /> Verified customer ratings</span>
         </div>
       </div>
+
+      {/* Craving Quiz */}
+      <Dialog
+        open={quizOpen}
+        onClose={() => setQuizOpen(false)}
+        title="What are you craving?"
+        description="Answer three quick questions and we'll tune the menu to your mood."
+        size="md"
+      >
+        <div className="space-y-5">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wide text-[var(--color-ink-muted)] mb-2.5">1. Pick your craving</p>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {CRAVING_MOODS.map((m) => {
+                const active = mood === m.key;
+                return (
+                  <button
+                    key={m.key}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setMood(m.key)}
+                    className={cn(
+                      "rounded-2xl border p-3 text-left transition-all cursor-pointer",
+                      active
+                        ? "border-[var(--color-primary)] bg-[var(--color-primary-soft)] shadow-sm"
+                        : "border-[var(--color-border)] bg-[var(--color-surface)] hover:border-[var(--color-primary)]/60"
+                    )}
+                  >
+                    <span className="text-xl" aria-hidden="true">{m.emoji}</span>
+                    <span className="block mt-1 text-xs font-semibold">{m.label}</span>
+                    <span className="block text-[10px] text-[var(--color-ink-muted)] leading-snug mt-0.5">{m.hint}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wide text-[var(--color-ink-muted)] mb-2">2. Budget per dish</p>
+              <div className="flex flex-wrap gap-2">
+                {([
+                  ["any", "Any price"],
+                  ["under12", "Under $12"],
+                  ["12to20", "$12 – $20"],
+                  ["over20", "$20+"],
+                ] as const).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    aria-pressed={budget === key}
+                    onClick={() => setBudget(key)}
+                    className={cn(
+                      "px-3 py-1.5 rounded-full text-xs font-semibold border transition-all cursor-pointer",
+                      budget === key
+                        ? "gradient-primary text-white border-transparent"
+                        : "border-[var(--color-border)] text-[var(--color-ink-secondary)] hover:border-[var(--color-primary)]"
+                    )}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wide text-[var(--color-ink-muted)] mb-2">3. Dietary vibe</p>
+              <div className="flex flex-wrap gap-2">
+                {([
+                  ["any", "No preference"],
+                  ["vegetarian", "Vegetarian"],
+                  ["spicy", "Spicy"],
+                ] as const).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    aria-pressed={cravingDiet === key}
+                    onClick={() => setCravingDiet(key)}
+                    className={cn(
+                      "px-3 py-1.5 rounded-full text-xs font-semibold border transition-all cursor-pointer",
+                      cravingDiet === key
+                        ? "gradient-primary text-white border-transparent"
+                        : "border-[var(--color-border)] text-[var(--color-ink-secondary)] hover:border-[var(--color-primary)]"
+                    )}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[var(--color-border)]">
+            <button
+              type="button"
+              onClick={() => {
+                setMood("surprise");
+                setBudget("any");
+                setCravingDiet("any");
+              }}
+              className="text-xs font-semibold text-[var(--color-ink-muted)] hover:text-[var(--color-primary)] cursor-pointer"
+            >
+              Reset answers
+            </button>
+            <div className="flex gap-2">
+              <Button variant="outline" size="sm" onClick={() => setQuizOpen(false)}>Cancel</Button>
+              <Button size="sm" onClick={applyCravingQuiz}>
+                <Wand2 className="w-3.5 h-3.5" /> Show My Matches
+              </Button>
+            </div>
+          </div>
+        </div>
+      </Dialog>
     </div>
   );
 }

@@ -16,6 +16,7 @@ import {
   ChefHat,
   MapPin,
   TrendingUp,
+  Coins,
 } from "lucide-react";
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid } from "recharts";
 import { apiFetch, ApiError } from "@/lib/api/client";
@@ -33,7 +34,8 @@ import { cn } from "@/lib/cn";
 
 interface CustomerOrdersRes {
   orders: Order[];
-  stats: { totalOrders: number; pendingOrders: number; acceptedOrders: number; rejectedOrders: number; cancelledOrders: number };
+  loyaltyPoints?: number;
+  stats: { totalOrders: number; pendingOrders: number; acceptedOrders: number; rejectedOrders: number; cancelledOrders: number; loyaltyPoints?: number };
 }
 
 const STATUS_FILTERS: { key: "all" | OrderStatus; label: string }[] = [
@@ -47,7 +49,7 @@ const STATUS_FILTERS: { key: "all" | OrderStatus; label: string }[] = [
 export default function CustomerDashboardPage() {
   const router = useRouter();
   const { showToast } = useToast();
-  const { addFromOrder } = useCart();
+  const { addFromOrder, totalQuantity } = useCart();
   const { favorites, hydrated } = useFavorites();
   const [activeTab, setActiveTab] = useState("overview");
   const [data, setData] = useState<CustomerOrdersRes | null>(null);
@@ -93,8 +95,13 @@ export default function CustomerDashboardPage() {
   const pendingCount = data?.stats.pendingOrders || 0;
   useEffect(() => {
     if (pendingCount <= 0) return;
-    const id = window.setInterval(() => load(true), 20000);
-    return () => window.clearInterval(id);
+    const id = window.setInterval(() => load(true), 12000);
+    const onFocus = () => load(true);
+    window.addEventListener("focus", onFocus);
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener("focus", onFocus);
+    };
   }, [pendingCount, load]);
 
   const loadFavorites = useCallback(async () => {
@@ -148,6 +155,7 @@ export default function CustomerDashboardPage() {
     router.push("/cart");
   };
 
+  const earnedPoints = data?.loyaltyPoints ?? data?.stats.loyaltyPoints ?? 0;
   const s = data?.stats || { totalOrders: 0, pendingOrders: 0, acceptedOrders: 0, rejectedOrders: 0, cancelledOrders: 0 };
   const chartData = [
     { name: "Pending", count: s.pendingOrders },
@@ -195,6 +203,21 @@ export default function CustomerDashboardPage() {
               </Button>
             </div>
           </div>
+
+          <Card className="p-5 flex items-center justify-between gap-4 border-[var(--color-accent)]/40 bg-gradient-to-r from-[var(--color-accent-soft)] to-transparent">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wider text-[var(--color-accent)] inline-flex items-center gap-1.5">
+                <Coins className="w-3.5 h-3.5" /> Slice Points Wallet
+              </p>
+              <p className="mt-1 font-mono-tabular text-3xl font-bold">{earnedPoints}</p>
+              <p className="text-xs text-[var(--color-ink-muted)] mt-0.5">
+                Worth {formatCurrency(earnedPoints / 100)} off · earn 1 point per $1 on accepted orders
+              </p>
+            </div>
+            <Button size="sm" onClick={() => router.push("/cart")} disabled={totalQuantity === 0}>
+              Redeem in Cart
+            </Button>
+          </Card>
 
           <div className="grid grid-cols-2 xl:grid-cols-4 gap-4">
             {[

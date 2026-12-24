@@ -1,9 +1,9 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { motion, useReducedMotion } from "motion/react";
+import { motion, useReducedMotion, useScroll, useTransform } from "motion/react";
 import {
   ArrowRight,
   ShieldCheck,
@@ -80,6 +80,11 @@ export default function HomePage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
+  const heroRef = useRef<HTMLElement>(null);
+  const { scrollYProgress } = useScroll({ target: heroRef, offset: ["start start", "end start"] });
+  const heroTextY = useTransform(scrollYProgress, [0, 1], [0, 48]);
+  const heroImageY = useTransform(scrollYProgress, [0, 1], [0, 84]);
+  const heroBadgeY = useTransform(scrollYProgress, [0, 1], [0, -28]);
 
   const loadFeatured = useCallback(() => {
     setLoading(true);
@@ -105,7 +110,7 @@ export default function HomePage() {
   return (
     <div className="pb-24 overflow-clip">
       {/* 1. Hero */}
-      <section className="relative">
+      <section ref={heroRef} className="relative">
         <div className="absolute inset-0 hero-glow pointer-events-none" aria-hidden="true" />
         <div className="absolute inset-0 bg-grid opacity-50 pointer-events-none" aria-hidden="true" />
         <div className="absolute -top-24 -right-24 w-96 h-96 rounded-full bg-[var(--color-accent)]/15 blur-3xl animate-blob pointer-events-none" aria-hidden="true" />
@@ -117,6 +122,7 @@ export default function HomePage() {
               initial={heroInitial}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
+              style={{ y: reduceMotion ? 0 : heroTextY }}
               className="lg:col-span-6 space-y-7"
             >
               <span className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border border-[var(--color-border)] bg-[var(--color-surface)]/80 backdrop-blur text-xs font-semibold text-[var(--color-ink-secondary)] shadow-sm">
@@ -147,9 +153,11 @@ export default function HomePage() {
                     className="w-full h-13 pl-11 pr-4 rounded-2xl border border-[var(--color-border-strong)] bg-[var(--color-surface)] text-sm shadow-[var(--shadow-card)] focus:outline-none focus:border-[var(--color-primary)] focus:ring-4 focus:ring-[var(--color-primary-soft)] transition-all"
                   />
                 </div>
-                <Button type="submit" size="lg" className="h-13 px-7">
-                  Find Pizza <ArrowRight className="w-4 h-4" />
-                </Button>
+                <Magnetic>
+                  <Button type="submit" size="lg" className="h-13 px-7 w-full sm:w-auto">
+                    Find Pizza <ArrowRight className="w-4 h-4" />
+                  </Button>
+                </Magnetic>
               </form>
 
               <div className="flex flex-wrap items-center gap-3 pt-1">
@@ -185,6 +193,7 @@ export default function HomePage() {
               initial={reduceMotion ? false : { opacity: 0, scale: 0.96, y: 20 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               transition={{ duration: 0.7, delay: 0.12, ease: [0.22, 1, 0.36, 1] }}
+              style={{ y: reduceMotion ? 0 : heroImageY }}
               className="lg:col-span-6 relative"
             >
               <div className="relative rounded-[2rem] overflow-hidden border border-[var(--color-border)] shadow-[var(--shadow-elevated)] aspect-[5/4] bg-[var(--color-surface-subtle)]">
@@ -204,7 +213,7 @@ export default function HomePage() {
               </div>
 
               {/* Floating info cards */}
-              <div className="absolute -top-5 -left-3 sm:left-4 animate-float">
+              <motion.div style={{ y: reduceMotion ? 0 : heroBadgeY }} className="absolute -top-5 -left-3 sm:left-4 animate-float">
                 <div className="flex items-center gap-3 rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)]/95 backdrop-blur px-4 py-3 shadow-[var(--shadow-elevated)]">
                   <span className="w-9 h-9 rounded-xl bg-emerald-500/15 text-emerald-600 flex items-center justify-center">
                     <BadgeCheck className="w-4.5 h-4.5" />
@@ -214,7 +223,7 @@ export default function HomePage() {
                     <p className="text-[11px] text-[var(--color-ink-muted)]">Every dish reviewed</p>
                   </div>
                 </div>
-              </div>
+              </motion.div>
 
               <div className="absolute -bottom-6 -right-2 sm:right-4 animate-float-slow" style={{ animationDelay: "-2.5s" }}>
                 <div className="flex items-center gap-3 rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)]/95 backdrop-blur px-4 py-3 shadow-[var(--shadow-elevated)]">
@@ -459,6 +468,34 @@ export default function HomePage() {
         </Reveal>
       </section>
     </div>
+  );
+}
+
+function Magnetic({ children }: { children: React.ReactNode }) {
+  const reduce = useReducedMotion();
+  const ref = useRef<HTMLDivElement>(null);
+  const [offset, setOffset] = useState({ x: 0, y: 0 });
+
+  if (reduce) return <>{children}</>;
+
+  return (
+    <motion.div
+      ref={ref}
+      className="shrink-0 inline-block"
+      animate={{ x: offset.x, y: offset.y }}
+      transition={{ type: "spring", stiffness: 320, damping: 22, mass: 0.4 }}
+      onMouseMove={(e) => {
+        const el = ref.current;
+        if (!el) return;
+        const rect = el.getBoundingClientRect();
+        const relX = (e.clientX - rect.left - rect.width / 2) / (rect.width / 2);
+        const relY = (e.clientY - rect.top - rect.height / 2) / (rect.height / 2);
+        setOffset({ x: relX * 6, y: relY * 4 });
+      }}
+      onMouseLeave={() => setOffset({ x: 0, y: 0 })}
+    >
+      {children}
+    </motion.div>
   );
 }
 
