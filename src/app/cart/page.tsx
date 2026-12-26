@@ -89,6 +89,7 @@ export default function CartPage() {
   const [deliverySlot, setDeliverySlot] = useState("");
   const [deliveryAddress, setDeliveryAddress] = useState("");
   const [message, setMessage] = useState("");
+  const [paymentMethod, setPaymentMethod] = useState<"cod" | "stripe">("cod");
   const [offerCode, setOfferCode] = useState("");
   const [redeemPoints, setRedeemPoints] = useState(0);
   const [giftOpen, setGiftOpen] = useState(false);
@@ -213,7 +214,7 @@ export default function CartPage() {
 
     setSubmitting(true);
     try {
-      await apiFetch("/api/orders/cart", {
+      const res = await apiFetch<{ orders: unknown[]; checkoutUrl?: string }>("/api/orders/cart", {
         method: "POST",
         requireAuth: true,
         body: JSON.stringify({
@@ -226,6 +227,7 @@ export default function CartPage() {
           deliverySlot: deliverySlot.trim(),
           deliveryAddress: deliveryAddress.trim(),
           message: message.trim(),
+          paymentMethod,
           offerCode: offerCode.trim(),
           redeemPoints: usablePoints,
           gift: {
@@ -237,6 +239,11 @@ export default function CartPage() {
         }),
       });
       clearCart();
+      if (res.checkoutUrl) {
+        showToast("Redirecting to Stripe Checkout...", "info");
+        window.location.href = res.checkoutUrl;
+        return;
+      }
       fireConfetti();
       playSound("success");
       showToast("Cash on Delivery order placed! Track it in My Orders.", "success");
@@ -441,16 +448,35 @@ export default function CartPage() {
             </div>
           </div>
 
-          <div className="rounded-2xl border border-[var(--color-border)] p-3.5 flex items-start gap-2.5 text-xs">
-            <span className="w-8 h-8 rounded-xl bg-[var(--color-herb-soft)] text-[var(--color-herb)] flex items-center justify-center shrink-0">
-              <Truck className="w-4 h-4" />
-            </span>
-            <div>
-              <p className="font-semibold text-[var(--color-ink)]">Payment Method: Cash on Delivery (COD)</p>
-              <p className="text-[var(--color-ink-muted)] mt-0.5">
-                Pay in cash when your order arrives. No online card payment is required for pizza orders.
+          <div className="grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={() => setPaymentMethod("cod")}
+              className={`rounded-2xl border p-3 text-left text-xs transition-colors cursor-pointer ${
+                paymentMethod === "cod"
+                  ? "border-[var(--color-primary)] bg-[var(--color-primary-soft)]"
+                  : "border-[var(--color-border)] bg-[var(--color-surface)]"
+              }`}
+            >
+              <p className="font-semibold text-[var(--color-ink)] flex items-center gap-1.5">
+                <Truck className="w-3.5 h-3.5 text-[var(--color-primary)]" /> Cash on Delivery
               </p>
-            </div>
+              <p className="text-[var(--color-ink-muted)] mt-0.5">Pay cash at your door</p>
+            </button>
+            <button
+              type="button"
+              onClick={() => setPaymentMethod("stripe")}
+              className={`rounded-2xl border p-3 text-left text-xs transition-colors cursor-pointer ${
+                paymentMethod === "stripe"
+                  ? "border-[var(--color-primary)] bg-[var(--color-primary-soft)]"
+                  : "border-[var(--color-border)] bg-[var(--color-surface)]"
+              }`}
+            >
+              <p className="font-semibold text-[var(--color-ink)] flex items-center gap-1.5">
+                <ShieldCheck className="w-3.5 h-3.5 text-[var(--color-primary)]" /> Pay Online (Stripe)
+              </p>
+              <p className="text-[var(--color-ink-muted)] mt-0.5">Card checkout via Stripe</p>
+            </button>
           </div>
 
           <form onSubmit={handleCheckout} className="space-y-4">

@@ -77,6 +77,7 @@ export default function HomePage() {
   const router = useRouter();
   const reduceMotion = useReducedMotion();
   const [featured, setFeatured] = useState<MenuItem[]>([]);
+  const [featuredTab, setFeaturedTab] = useState<string>("All");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
