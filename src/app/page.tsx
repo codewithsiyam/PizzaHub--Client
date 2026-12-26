@@ -376,11 +376,15 @@ export default function HomePage() {
             const Icon = s.icon;
             return (
               <Reveal key={s.step} delay={idx * 0.1}>
-                <div className="relative h-full rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-6 overflow-hidden hover:-translate-y-1 hover:shadow-lg transition-all duration-300">
-                  <span className="absolute -top-3 -right-1 font-display text-6xl font-bold text-[var(--color-primary)]/10 select-none">{s.step}</span>
-                  <span className="w-11 h-11 rounded-xl gradient-primary text-white flex items-center justify-center shadow-md">
-                    <Icon className="w-5 h-5" />
-                  </span>
+                <div className="relative h-full rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-6 hover:-translate-y-1 hover:shadow-lg transition-all duration-300">
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="w-11 h-11 rounded-xl gradient-primary text-white flex items-center justify-center shadow-md shrink-0">
+                      <Icon className="w-5 h-5" />
+                    </span>
+                    <span className="font-display text-4xl font-bold leading-none text-[var(--color-primary)]/20 select-none">
+                      {s.step}
+                    </span>
+                  </div>
                   <p className="mt-4 font-mono-tabular text-[11px] font-bold text-[var(--color-primary)] uppercase tracking-wider">Step {s.step}</p>
                   <h3 className="mt-1 font-display text-lg font-semibold">{s.title}</h3>
                   <p className="mt-2 text-sm text-[var(--color-ink-muted)] leading-relaxed">{s.body}</p>
